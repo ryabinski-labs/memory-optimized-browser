@@ -76,6 +76,32 @@ Quit Chrome first. The preview creates a mode-0700 backup, clones the profile,
 and launches stock Chromium with the product's memory flags. The original data
 is untouched.
 
+## Open with your Chrome profile
+
+The plain `MemoryBrowser.app` starts with a fresh Chromium profile. To open with
+your Chrome data, install both apps from the shared DMG and launch
+**MemoryBrowser Shared.app**:
+
+1. Quit Chrome while keeping the tabs you want to restore open.
+2. Install `MemoryBrowser.app` and `MemoryBrowser Shared.app` in the same
+   Applications folder.
+3. Open **MemoryBrowser Shared.app**.
+4. Approve the profile copy and choose **Always Allow** once for Chrome Safe
+   Storage when macOS asks.
+
+The launcher copies Chrome's profile once, backs it up, and launches the signed
+browser with `--restore-last-session`. The copy includes bookmarks, history,
+extensions, passwords, cookies, and the last session. Later launches offer
+**Use Existing** or **Refresh from Chrome**.
+
+This is a snapshot, not live two-way sync: Chrome changes appear only after you
+choose Refresh, and MemoryBrowser changes do not flow back to Chrome. Chrome
+and the MemoryBrowser copy can run at the same time after the copy finishes.
+
+The `127.0.0.1` panel is the developer preview, not the shared-profile launcher.
+It is useful for inspecting tabs and memory, but it intentionally opens its own
+control panel instead of restoring Chrome's window.
+
 ## What works
 
 - **Memory policy:** 10-renderer process-per-site cap, 1024 MB V8 old-space cap,

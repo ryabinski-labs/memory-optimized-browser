@@ -36,6 +36,9 @@ jobs:
       - name: Install locked dependencies
         run: uv sync --frozen
 
+      - name: Type-check the shared-profile launcher
+        run: swiftc -typecheck -framework Cocoa launcher/MemoryBrowserShared.swift
+
       - name: Ensure Chrome is available for browser-backed tests
         run: |
           set -euo pipefail
