@@ -44,6 +44,14 @@ refusal, restore confirmation, log rotation).
 
 ## Residual risks
 
+- The reference download tool intentionally fetches public http(s) URLs supplied
+  by the agent. Loopback, private, link-local, multicast, reserved, and
+  unspecified IP literals are rejected; filenames are restricted to a plain
+  basename and resolved under the configured download directory. The native
+  in-browser MCP server applies the same scheme and secret rules. CodeQL's
+  generic SSRF/path-injection queries are dismissed for these two call sites
+  with that rationale.
+
 - The fork's sandbox and update-channel configuration are inherited from
   Chromium and reviewed at the patch level; a full browser-engine audit is out
   of scope for this repository.
