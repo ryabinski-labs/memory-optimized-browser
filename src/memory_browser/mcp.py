@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import base64
+import ipaddress
 import json
 import os
 import re
 import secrets
 import threading
+import urllib.parse
 from pathlib import Path
 
 AUDIT_LIMIT_BYTES = 10 * 1024 * 1024
@@ -102,19 +104,43 @@ class RateLimiter:
             return True
 
 
+_DOWNLOAD_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,254}$")
+
+
 def check_download_path(filename: str, default_dir: Path) -> bool:
-    """True only when the resolved destination stays inside default_dir (no traversal/symlink escape)."""
+    """True only for a plain basename that resolves inside default_dir."""
     if not filename or "\x00" in filename:
         return False
-    candidate = Path(filename)
-    if candidate.is_absolute():
+    if filename in {".", ".."} or not _DOWNLOAD_NAME.fullmatch(filename):
         return False
     default = Path(default_dir).resolve()
     try:
-        resolved = (default / candidate).resolve()
+        resolved = (default / filename).resolve()
     except OSError:
         return False
-    return resolved == default or default in resolved.parents
+    return resolved.parent == default
+
+
+def is_public_download_url(url: str) -> bool:
+    """Allow only http(s) hosts that are not loopback, private, or link-local."""
+    parsed = urllib.parse.urlsplit(url)
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+        return False
+    host = parsed.hostname.lower().strip("[]")
+    if host == "localhost" or host.endswith(".localhost"):
+        return False
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        return True
+    return not (
+        address.is_private
+        or address.is_loopback
+        or address.is_link_local
+        or address.is_multicast
+        or address.is_reserved
+        or address.is_unspecified
+    )
 
 
 def check_download_size(size_bytes: int) -> bool:

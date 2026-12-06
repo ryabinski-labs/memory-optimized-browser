@@ -158,6 +158,8 @@ def main() -> int:
     except KeyboardInterrupt:
         _kill_group(child)
         raise
+    finally:
+        _lock.close()
 
 
 if __name__ == "__main__":

@@ -36,7 +36,22 @@ COMMON_SPDX = {
 }
 
 SPDX_TOKEN = re.compile(r"^[A-Za-z0-9-.+]+$")
-LICENSE_EXPR = re.compile(r"^[A-Za-z0-9-.+() ]+(?:\s+(?:AND|OR|WITH)\s+[A-Za-z0-9-.+() ]+)*$")
+_LICENSE_OPERATORS = {"AND", "OR", "WITH"}
+
+
+def valid_license_expression(value: str) -> bool:
+    """Validate a simple SPDX expression without a backtracking regex."""
+    tokens = value.split()
+    if not tokens or len(tokens) % 2 == 0:
+        return False
+    for index, token in enumerate(tokens):
+        token = token.strip("()")
+        if index % 2:
+            if token not in _LICENSE_OPERATORS:
+                return False
+        elif not SPDX_TOKEN.fullmatch(token):
+            return False
+    return True
 
 
 @dataclass
@@ -59,7 +74,7 @@ def classify_license_value(value: object) -> tuple[str, str]:
         return "blocker", "missing or invalid license metadata"
     if value in COMMON_SPDX:
         return "ok", f"license metadata present: {value}"
-    if SPDX_TOKEN.match(value) or LICENSE_EXPR.match(value):
+    if SPDX_TOKEN.match(value) or valid_license_expression(value):
         return "warn", f"unrecognized license expression; verify SPDX identifier before release: {value}"
     return "blocker", "missing or invalid license metadata"
 

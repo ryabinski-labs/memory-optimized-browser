@@ -438,6 +438,8 @@ class McpServer:
         if not url:
             raise ToolError(400, "url is required")
         self._deny_scheme(url)
+        if not mcp.is_public_download_url(url):
+            raise ToolError(400, "download URL must be a public http(s) host")
         filename = str(args.get("filename") or Path(urllib.parse.urlsplit(url).path).name)
         if not mcp.check_download_path(filename, self.download_dir):
             raise ToolError(400, "download path escapes the default directory")

@@ -32,6 +32,7 @@ import time
 import urllib.error
 import urllib.request
 from pathlib import Path
+from urllib.parse import urlsplit
 
 try:
     import websocket
@@ -46,6 +47,10 @@ DEFAULT_BINARY = os.environ.get("MEMORY_BROWSER_BINARY") or str(
     Path(os.environ.get("MEMORY_BROWSER_CHROMIUM_DIR", Path.home() / "chromium-memorybrowser"))
     / "src/out/Release/Chromium.app/Contents/MacOS/Chromium"
 )
+
+def _url_host(value: str) -> str:
+    return (urlsplit(value).hostname or "").lower()
+
 
 EXPECTED_TOOL_NAMES = [
     "autofill_password",
@@ -495,8 +500,9 @@ def main() -> int:
         value = script.get("value")
         check(
             "evaluate_script runs on the committed page",
-            isinstance(value, str) and "Example Domain" in value
-            and "https://example.org" in value,
+            isinstance(value, str)
+            and "Example Domain" in value
+            and _url_host(value.partition(" | ")[2].strip()) == "example.org",
             repr(value),
         )
 
@@ -922,8 +928,7 @@ def main() -> int:
         while time.time() < deadline:
             rows = client.structured("history_search", {"query": "example"})["rows"]
             if any(
-                "example.com" in str(row.get("url", ""))
-                or "example.org" in str(row.get("url", ""))
+                _url_host(str(row.get("url", ""))) in {"example.com", "example.org"}
                 for row in rows
             ):
                 break
@@ -931,8 +936,7 @@ def main() -> int:
         check(
             "history_search finds visited pages",
             any(
-                "example.com" in str(row.get("url", ""))
-                or "example.org" in str(row.get("url", ""))
+                _url_host(str(row.get("url", ""))) in {"example.com", "example.org"}
                 for row in rows
             )
             and all(
@@ -1174,7 +1178,9 @@ def main() -> int:
                     "evaluate_script runs on an incognito tab",
                     isinstance(otr_script.get("value"), str)
                     and "Example Domain" in otr_script["value"]
-                    and "https://example.org" in otr_script["value"],
+                    and _url_host(
+                        otr_script["value"].partition(" | ")[2].strip()
+                    ) == "example.org",
                     json.dumps(otr_script),
                 )
 
