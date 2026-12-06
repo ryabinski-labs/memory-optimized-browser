@@ -23,8 +23,9 @@ No self-hosted runner or Apple secret is needed for this path.
 `scripts/package_shared_dmg.sh` builds, signs, notarizes, and staples a DMG
 containing both `MemoryBrowser.app` and `MemoryBrowser Shared.app`. The Shared
 launcher copies Chrome's profile, backs it up, restores the last session, and
-offers a refresh on later launches. It uses the same Developer ID and notary
-key as the browser build.
+offers a refresh on later launches. It strips live cookies and storage so it
+cannot invalidate the running Chrome session; sign in once in MemoryBrowser.
+It uses the same Developer ID and notary key as the browser build.
 
 ## Signed binary (large-disk maintainer build)
 

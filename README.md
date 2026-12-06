@@ -91,12 +91,15 @@ your Chrome data, install both apps from the shared DMG and launch
 
 The launcher copies Chrome's profile once, backs it up, and launches the signed
 browser with `--restore-last-session`. The copy includes bookmarks, history,
-extensions, passwords, cookies, and the last session. Later launches offer
-**Use Existing** or **Refresh from Chrome**.
+extensions, passwords, and the last session. It intentionally excludes live
+cookies, session storage, and local storage: using the same session cookies in
+two browsers can make sites rotate or revoke the Chrome session. Sign in once
+in MemoryBrowser, then the two browsers keep independent sessions.
 
-This is a snapshot, not live two-way sync: Chrome changes appear only after you
-choose Refresh, and MemoryBrowser changes do not flow back to Chrome. Chrome
-and the MemoryBrowser copy can run at the same time after the copy finishes.
+Later launches offer **Use Existing** or **Refresh from Chrome**. This is a
+snapshot, not live two-way sync: Chrome changes appear only after Refresh, and
+MemoryBrowser changes do not flow back to Chrome. Chrome and the MemoryBrowser
+copy can run at the same time after the copy finishes.
 
 The `127.0.0.1` panel is the developer preview, not the shared-profile launcher.
 It is useful for inspecting tabs and memory, but it intentionally opens its own

@@ -106,6 +106,26 @@ func removeSingletons(_ profile: URL) {
     }
 }
 
+func stripLiveSessions(_ profile: URL) {
+    // Copying live cookies/session storage into a second browser can make the
+    // sites rotate or revoke the original Chrome session. Keep bookmarks,
+    // history, passwords, extensions, preferences, and tabs; require a fresh
+    // sign-in in MemoryBrowser.
+    let relative = [
+        "Default/Cookies",
+        "Default/Cookies-journal",
+        "Default/Network/Cookies",
+        "Default/Network/Cookies-journal",
+        "Default/Session Storage",
+        "Default/Local Storage",
+        "Default/IndexedDB",
+        "Default/Service Worker",
+    ]
+    for path in relative {
+        try? FileManager.default.removeItem(at: profile.appendingPathComponent(path))
+    }
+}
+
 func pruneBackups(_ root: URL) {
     let fm = FileManager.default
     guard let names = try? fm.contentsOfDirectory(atPath: root.path) else { return }
@@ -179,6 +199,7 @@ func copyProfile() -> Bool {
         return false
     }
     removeSingletons(dest)
+    stripLiveSessions(dest)
     return true
 }
 
@@ -200,6 +221,7 @@ func launchChromium() {
         "--restore-last-session",
         "--no-default-browser-check",
         "--no-first-run",
+        "--disable-speech-api",
     ]
     do {
         try process.run()

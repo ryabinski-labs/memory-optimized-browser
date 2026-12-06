@@ -8,8 +8,10 @@ Keep a Changelog, and the project uses semantic versioning once it reaches 1.0.
 ### Added
 
 - `MemoryBrowser Shared` launcher: copies Chrome's profile, restores the last
-  session, includes bookmarks/history/extensions/passwords/cookies, backs up the
-  copy, and offers Refresh from Chrome on later launches.
+  session, includes bookmarks/history/extensions/passwords, strips live cookies
+  and storage to avoid invalidating Chrome sessions, backs up the copy, and
+  offers Refresh from Chrome on later launches. The launcher also disables the
+  Web Speech API to avoid a DCHECK crash in this non-official build.
 
 - Public source release of the MemoryBrowser Chromium patch set, Python
   tooling, and the 92-scenario TDD contract.
