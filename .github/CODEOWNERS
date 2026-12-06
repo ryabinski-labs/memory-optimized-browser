@@ -1,0 +1,12 @@
+# CODEOWNERS documents ownership. The default merge model is maintainer-only
+# merge after required CI checks pass; a blanket approving review is not
+# required unless the project explicitly opts into that stricter gate.
+
+* @cigan1
+
+/.github/ @cigan1
+/SECURITY.md @cigan1
+/MAINTAINERS.md @cigan1
+/patches/mcp/ @cigan1
+/scripts/sign_and_notarize.sh @cigan1
+/scripts/build_chromium.sh @cigan1

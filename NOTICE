@@ -1,0 +1,16 @@
+MemoryBrowser
+Copyright (c) 2026 The MemoryBrowser Authors
+
+This product is a Chromium-based browser fork. Chromium is distributed under
+the Chromium BSD-style license and includes third-party components under their
+own licenses. When the Chromium source checkout is added to this repository
+(see patches/), its LICENSE and third-party notices are retained verbatim and
+this NOTICE links to them.
+
+The MCP server implementation in src/memory_browser/mcp_server.py is original
+work by the MemoryBrowser Authors and is licensed under the BSD 3-Clause
+license in LICENSE.
+
+No Google, Chrome, or Chromium trademark rights are granted. "Google Chrome"
+and "Chrome" are trademarks of Google LLC and are used here only to describe
+compatibility with the user's existing Chrome profile.
