@@ -12,7 +12,9 @@ bound.
 It is built for macOS users who run Chrome and want a lower-memory browser that
 an AI agent can drive safely, and for developers building MCP browser
 automation. The problem it solves: Chrome tabs and agent browser bridges grow
-without bound, and most bridges expose the whole profile to the agent.
+without bound, and most bridges expose the whole profile to the agent. The
+outcome is a browser that stays within a predictable memory budget while an
+agent works, without handing over stored secrets.
 
 Status: **pre-1.0 source release.** The native MCP surface, memory policy,
 profile guards, telemetry defaults, and TDD suite are implemented. The signed
