@@ -39,7 +39,7 @@ jobs:
           git archive --format=tar.gz \
             --prefix="memory-optimized-browser-${GITHUB_REF_NAME}/" \
             HEAD > "$archive"
-          shasum -a 256 "$archive" > dist/SHA256SUMS
+          sha256sum "$archive" > dist/SHA256SUMS
           echo "hashes=$(base64 -w0 dist/SHA256SUMS)" >> "$GITHUB_OUTPUT"
 
       - name: Upload the source archive
