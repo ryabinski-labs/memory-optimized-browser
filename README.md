@@ -52,6 +52,7 @@ MemoryBrowser takes the opposite approach:
 
 The fastest proof path uses the installed Google Chrome and a synthetic
 profile. It does not touch your real profile, Keychain, or browser session.
+Install [uv](https://docs.astral.sh/uv/) first (`brew install uv`), then:
 
 ```bash
 git clone https://github.com/ryabinski-labs/memory-optimized-browser.git
