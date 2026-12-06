@@ -74,9 +74,11 @@ python3 ~/.claude/skills/prd-to-tdd/scripts/tdd_artifact.py mutate tdd/memory-op
 
 ## Local release evidence (2026-12-06, not committed)
 
-The release workflow builds the same artifact; the local signed DMG below is
-gitignored and is not part of the repository. `scripts/sign_and_notarize.sh`
-produced `dist/MemoryBrowser-20261206.dmg` (257 MB, SHA-256
+The tagged source release publishes the tree with SLSA provenance on
+GitHub-hosted runners. The local signed DMG below is a separate large-disk
+maintainer build; it is gitignored and is not part of the repository.
+`scripts/sign_and_notarize.sh` produced `dist/MemoryBrowser-20261206.dmg`
+(257 MB, SHA-256
 `2dfdeb731244d8b4b09291844b41ad2b333313a951f2efe5c638427506c34f4a`):
 
 - `codesign --verify --deep --strict`: valid; Developer ID Application;

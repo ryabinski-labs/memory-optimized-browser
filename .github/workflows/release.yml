@@ -5,7 +5,8 @@ on:
     tags:
       - "v*"
 
-# Read-only by default; only the build job gets release write access.
+# Source releases run on GitHub-hosted runners. The signed Chromium DMG is a
+# separate large-disk build; see docs/release.md.
 permissions:
   contents: read
 
@@ -14,18 +15,12 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  build:
-    name: Build, sign, notarize
-    if: github.repository_owner == 'ryabinski-labs'
-    # The Chromium checkout and Apple signing identity live on the self-hosted
-    # macOS release machine. The `release` environment requires a maintainer
-    # approval before this job can read the notary secrets.
-    runs-on: [self-hosted, macOS, arm64]
-    environment: release
-    timeout-minutes: 360
+  source:
+    name: Source archive
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: write
-      id-token: write
     outputs:
       hashes: ${{ steps.hash.outputs.hashes }}
     steps:
@@ -35,60 +30,28 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Check release machine prerequisites
-        env:
-          MB_SIGN_IDENTITY: ${{ vars.APPLE_SIGN_IDENTITY }}
-        run: |
-          set -euo pipefail
-          test -n "$MB_SIGN_IDENTITY"
-          CHROMIUM_DIR="${MEMORY_BROWSER_CHROMIUM_DIR:-$HOME/chromium-memorybrowser}"
-          test -d "$CHROMIUM_DIR/src"
-          security find-identity -v -p codesigning | grep -Fq "$MB_SIGN_IDENTITY"
-
-      - name: Install notary key
-        env:
-          APPLE_KEY_ID: ${{ secrets.APPLE_KEY_ID }}
-          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
-        run: |
-          set -euo pipefail
-          test -n "$APPLE_KEY_ID"
-          test -n "$APPLE_API_KEY_P8"
-          install -m 700 -d "$HOME/.ssh"
-          printf '%s' "$APPLE_API_KEY_P8" | base64 --decode \
-            > "$HOME/.ssh/AuthKey_${APPLE_KEY_ID}.p8"
-          chmod 600 "$HOME/.ssh/AuthKey_${APPLE_KEY_ID}.p8"
-
-      - name: Build patched Chromium
-        env:
-          MEMORY_BROWSER_CHROMIUM_DIR: ${{ vars.MEMORY_BROWSER_CHROMIUM_DIR }}
-        run: scripts/build_chromium.sh
-
-      - name: Sign, notarize, staple, package
-        env:
-          APPLE_KEY_ID: ${{ secrets.APPLE_KEY_ID }}
-          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
-          MB_SIGN_IDENTITY: ${{ vars.APPLE_SIGN_IDENTITY }}
-          MEMORY_BROWSER_CHROMIUM_DIR: ${{ vars.MEMORY_BROWSER_CHROMIUM_DIR }}
-        run: |
-          set -euo pipefail
-          CHROMIUM_DIR="${MEMORY_BROWSER_CHROMIUM_DIR:-$HOME/chromium-memorybrowser}"
-          scripts/sign_and_notarize.sh \
-            "$CHROMIUM_DIR/src/out/Release/Chromium.app"
-
-      - name: Hash the DMG
+      - name: Build and hash the source archive
         id: hash
         run: |
-          echo "hashes=$(shasum -a 256 dist/MemoryBrowser-*.dmg | base64 | tr -d '\n')" \
-            >> "$GITHUB_OUTPUT"
+          set -euo pipefail
+          mkdir -p dist
+          archive="dist/memory-optimized-browser-${GITHUB_REF_NAME}.tar.gz"
+          git archive --format=tar.gz \
+            --prefix="memory-optimized-browser-${GITHUB_REF_NAME}/" \
+            HEAD > "$archive"
+          shasum -a 256 "$archive" > dist/SHA256SUMS
+          echo "hashes=$(base64 -w0 dist/SHA256SUMS)" >> "$GITHUB_OUTPUT"
 
-      - name: Upload the signed DMG
+      - name: Upload the source archive
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: signed-dmg
-          path: dist/MemoryBrowser-*.dmg
+          name: source-release
+          path: |
+            dist/memory-optimized-browser-*.tar.gz
+            dist/SHA256SUMS
           if-no-files-found: error
 
-      - name: Attach the DMG to the draft release
+      - name: Create the draft release and attach the archive
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -96,64 +59,51 @@ jobs:
           gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 \
             || gh release create "$GITHUB_REF_NAME" --draft \
                  --title "MemoryBrowser $GITHUB_REF_NAME" \
-                 --notes "Signed and notarized build"
-          gh release upload "$GITHUB_REF_NAME" dist/MemoryBrowser-*.dmg --clobber
+                 --notes "Source release with SLSA provenance"
+          gh release upload "$GITHUB_REF_NAME" \
+            dist/memory-optimized-browser-*.tar.gz dist/SHA256SUMS --clobber
 
   provenance:
     name: SLSA provenance
-    needs: build
+    needs: source
     permissions:
       actions: read
       id-token: write
       contents: write
     uses: slsa-framework/slsa-github-generator/.github/workflows/generator_generic_slsa3.yml@f7dd8c54c2067bafc12ca7a55595d5ee9b75204a # v2.1.0
     with:
-      base64-subjects: ${{ needs.build.outputs.hashes }}
+      base64-subjects: ${{ needs.source.outputs.hashes }}
       upload-assets: true
 
-  clean-install:
-    name: Provenance and clean-install smoke
-    needs: [build, provenance]
+  clean-source:
+    name: Clean-clone source smoke
+    needs: [source, provenance]
     runs-on: macos-15
     timeout-minutes: 30
     permissions:
       contents: read
     steps:
-      - name: Check out repository
+      - name: Check out the tagged source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - name: Download the signed DMG
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          name: signed-dmg
-          path: dist
+          python-version: "3.12"
 
-      - name: Download the SLSA provenance next to the artifact
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Set up uv
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+
+      - name: Install locked dependencies
+        run: uv sync --frozen
+
+      - name: Ensure Chrome is available for the smoke
         run: |
           set -euo pipefail
-          gh release download "$GITHUB_REF_NAME" \
-            --pattern '*.intoto.jsonl' --dir dist --clobber
+          test -x "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" \
+            || brew install --cask google-chrome
 
-      - name: Verify provenance statements
-        run: |
-          set -euo pipefail
-          test -s dist/*.intoto.jsonl
-          python3 - <<'PY'
-          import glob
-          import json
-
-          for path in glob.glob("dist/*.intoto.jsonl"):
-              with open(path, encoding="utf-8") as fh:
-                  for line in fh:
-                      if line.strip():
-                          doc = json.loads(line)
-                          assert doc["_type"] == "https://in-toto.io/Statement/v1"
-          print("provenance: OK")
-          PY
-
-      - name: Clean-install smoke
-        run: scripts/clean_install_smoke.sh dist/MemoryBrowser-*.dmg
+      - name: Clean-clone smoke
+        run: uv run --frozen python scripts/local_smoke.py
