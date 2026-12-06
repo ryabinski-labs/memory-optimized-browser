@@ -34,17 +34,39 @@ let chromiumApp = chromiumCandidates.first {
 let noPrompt = CommandLine.arguments.contains("--no-prompt")
 let forceRefresh = CommandLine.arguments.contains("--refresh")
 
-func run(_ executable: String, _ arguments: [String]) -> Int32 {
+let copyLog = home.appendingPathComponent("Library/Application Support/MemoryBrowser/copy-error.log")
+
+func run(_ executable: String, _ arguments: [String], log: Bool = false) -> Int32 {
     let process = Process()
     process.executableURL = URL(fileURLWithPath: executable)
     process.arguments = arguments
+    var handle: FileHandle?
+    if log {
+        FileManager.default.createFile(atPath: copyLog.path, contents: nil)
+        handle = try? FileHandle(forWritingTo: copyLog)
+        process.standardOutput = handle
+        process.standardError = handle
+    }
     do {
         try process.run()
         process.waitUntilExit()
+        try? handle?.close()
         return process.terminationStatus
     } catch {
+        if let handle {
+            try? handle.write(contentsOf: Data("\(error)\n".utf8))
+            try? handle.close()
+        }
         return -1
     }
+}
+
+func copyErrorDetail() -> String {
+    guard let text = try? String(contentsOf: copyLog, encoding: .utf8) else {
+        return "No stderr was captured."
+    }
+    let lines = text.split(separator: "\n").suffix(6).joined(separator: "\n")
+    return lines.isEmpty ? "No stderr was captured." : lines
 }
 
 func alert(_ title: String, _ message: String, _ buttons: [String]) -> String {
@@ -144,12 +166,16 @@ func copyProfile() -> Bool {
     backupSourceProfile()
     backupExistingProfile()
     try? FileManager.default.removeItem(at: dest)
-    var status = run("/bin/cp", ["-cR", source.path, dest.path])
+    var status = run("/bin/cp", ["-cR", source.path, dest.path], log: true)
     if status != 0 {
-        status = run("/usr/bin/ditto", [source.path, dest.path])
+        status = run("/usr/bin/ditto", [source.path, dest.path], log: true)
     }
     guard status == 0, FileManager.default.fileExists(atPath: dest.path) else {
-        _ = alert("Profile copy failed", "Could not copy \(source.path) to \(dest.path).", ["OK"])
+        _ = alert(
+            "Profile copy failed",
+            "Could not copy \(source.path) to \(dest.path).\n\n\(copyErrorDetail())",
+            ["OK"]
+        )
         return false
     }
     removeSingletons(dest)
@@ -189,7 +215,10 @@ app.activate(ignoringOtherApps: true)
 
 if noPrompt || forceRefresh {
     if forceRefresh || !FileManager.default.fileExists(atPath: dest.path) {
-        _ = copyProfile()
+        if !copyProfile() {
+            NSApp.terminate(nil)
+            exit(1)
+        }
     }
     launchChromium()
 } else {
