@@ -17,9 +17,10 @@ outcome is a browser that stays within a predictable memory budget while an
 agent works, without handing over stored secrets.
 
 Status: **pre-1.0 source release.** The native MCP surface, memory policy,
-profile guards, telemetry defaults, and TDD suite are implemented. The signed
-and notarized DMG is produced by the protected release workflow; `dist/` is
-gitignored.
+profile guards, telemetry defaults, and TDD suite are implemented. Tagged
+releases publish a source archive with SLSA provenance on GitHub-hosted runners.
+A signed DMG is a separate large-disk maintainer build (see
+[`docs/release.md`](docs/release.md)); `dist/` is gitignored.
 
 ## At a glance
 
@@ -111,8 +112,9 @@ is untouched.
 - You need a production multi-tenant agent sandbox. This is a single-user
   browser with a local trust boundary, not an isolation service.
 - You need Google Chrome's auto-update channel, sync, or DRM guarantees.
-- You are not prepared to build Chromium locally or trust a self-hosted release
-  runner. There is no public binary download in this repository.
+- You are not prepared to build Chromium locally. A full build needs roughly
+  100 GB of free disk, which a GitHub-hosted macOS runner does not have. There
+  is no public binary download in this repository.
 
 Adjacent tools worth comparing: stock Chrome, Chromium, Playwright, and
 browser-use. MemoryBrowser differs by patching the browser process itself and
@@ -151,8 +153,9 @@ MB_SIGN_IDENTITY="Developer ID Application: ..." \
 scripts/sign_and_notarize.sh
 ```
 
-The release workflow does this on a protected self-hosted macOS runner, attaches
-SLSA provenance, and runs `scripts/clean_install_smoke.sh` on a clean runner.
+Tagged releases run on GitHub-hosted runners and publish the source archive with
+SLSA provenance. The signed DMG is a separate large-disk build; see
+[`docs/release.md`](docs/release.md) for the exact constraints and checklist.
 
 ## Native MCP
 
@@ -208,8 +211,13 @@ uv run python scripts/run_release_benchmark.py
   with `is_official_build=false`, so its page-load and cold-start numbers are
   not comparable to official Chrome. Run it on the release machine or rebuild
   with official optimizations.
+- Fuzzing: `fuzz/` contains an Atheris harness for the MCP policy parsers; the
+  scheduled `Fuzzing` workflow runs it on GitHub-hosted Linux. See
+  [`fuzz/README.md`](fuzz/README.md).
 
 Current gate status: [`docs/quality-gates.md`](docs/quality-gates.md).
+Release process: [`docs/release.md`](docs/release.md). OpenSSF submission
+evidence: [`docs/openssf-best-practices.md`](docs/openssf-best-practices.md).
 
 ## Architecture
 

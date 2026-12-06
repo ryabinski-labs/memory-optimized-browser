@@ -21,6 +21,7 @@ Security = "https://github.com/ryabinski-labs/memory-optimized-browser/security/
 
 [dependency-groups]
 dev = ["pytest>=8"]
+fuzz = ["atheris==3.1.0"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

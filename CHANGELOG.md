@@ -29,8 +29,9 @@ Keep a Changelog, and the project uses semantic versioning once it reaches 1.0.
 
 ### Known gaps
 
-- CI-attested SLSA provenance and the clean-runner install smoke require the
-  protected release environment and Apple credentials.
+- Tagged source releases use GitHub-hosted runners and SLSA provenance. The
+  signed DMG remains a large-disk maintainer build because hosted macOS runners
+  have only 14 GB of disk; see `docs/release.md`.
 - The local KPI comparison uses a non-official Chromium build; the release
   machine must run the memory, page-load, and cold-start gates against an
   official/PGO build.
