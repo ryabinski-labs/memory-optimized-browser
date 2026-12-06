@@ -39,7 +39,7 @@ def compare_versions(a: str, b: str) -> int:
     def parts(value: str) -> list[int]:
         out = []
         for component in str(value).strip().split("."):
-            digits = "".join(ch for ch in component if ch.isdigit())
+            digits = "".join(ch for ch in component if ch in "0123456789")
             out.append(int(digits) if digits else 0)
         return out
 
