@@ -1,0 +1,44 @@
+{
+  "checksum": "",
+  "roots": {
+    "bookmark_bar": {
+      "children": [
+        {
+          "type": "url",
+          "name": "Fixture News",
+          "url": "https://news.fixture.test/"
+        },
+        {
+          "type": "folder",
+          "name": "Work",
+          "children": [
+            {
+              "type": "url",
+              "name": "Fixture Docs",
+              "url": "https://docs.fixture.test/"
+            }
+          ]
+        }
+      ],
+      "type": "folder",
+      "name": "Bookmarks bar"
+    },
+    "other": {
+      "children": [
+        {
+          "type": "url",
+          "name": "Fixture Read Later",
+          "url": "https://later.fixture.test/"
+        }
+      ],
+      "type": "folder",
+      "name": "Other bookmarks"
+    },
+    "synced": {
+      "children": [],
+      "type": "folder",
+      "name": "Mobile bookmarks"
+    }
+  },
+  "version": 1
+}

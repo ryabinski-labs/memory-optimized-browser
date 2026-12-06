@@ -1,0 +1,1357 @@
+# TDD artifact — derived from docs/prd/memory-optimized-browser.md (status: complete).
+# Every requirement traces to a spec section; every number comes from the spec (DL/A rows included).
+# Red-phase note: contract and acceptance scenarios target ports (McpClient, BrowserDriver).
+# Minimal wrong-default stubs let each test reach its assertion now; the real adapters
+# (MCP HTTP + CDP to the built fork) replace the stubs at green. Doubles are recorded per scenario.
+schema: tdd-artifact/v1
+feature: memory-optimized-browser
+title: Memory-optimized Chromium browser on a shared Chrome profile with native MCP server
+source:
+  prd: docs/prd/memory-optimized-browser.md
+  prd_sha256: "41adfda628b8e02c67dfaa62487f1bb038e9879f72de4da0a304c1a728174158"
+defaults:
+  priority: P2
+non_goals:
+  - Google account sync — server-side blocked for all third-party Chromium builds since 2021-03-15
+  - Widevine DRM playback — proprietary CDM cannot ship in an open-source fork
+  - Own cross-device sync service
+  - Built-in ad/tracker blocking
+  - Telemetry and crash reporting to any server
+  - Built-in VPN/proxy service
+  - Windows and Linux ports (v1 macOS-only)
+  - Custom UI redesign (stock Chromium UI kept)
+open_questions: []
+requirements:
+  - id: REQ-001
+    text: Launching the fork with Chrome quit, a compatible profile version, a successful backup, and Keychain consent opens the user's real Chrome profile with bookmarks present, saved sessions logged in, and saved logins autofilling.
+    priority: P0
+    type: functional
+    prd_ref: "§5 S1; Flow L"
+    scenarios:
+      - id: SC-001-a
+        red_verified: "2026-12-05"
+        test_ref: "tests/tdd/test_memory_optimized_browser_tdd.py::SC-001-a"
+        level: acceptance
+        title: Shared-profile launch journey
+        given: a fixture Chrome profile with 2 bookmarks, one logged-in session cookie, and one saved login; Chrome quit; consent granted
+        when: the fork launches on that profile
+        then: bookmarks are listed, the session-check page renders logged-in, and the saved login autofills
+        oracle: "driver.launch().status == 'running' AND bookmark list contains both fixture entries AND session page DOM contains the logged-in marker AND the login form's username and password fields are filled"
+        doubles: "BrowserDriver port stubbed at red (wrong defaults); real adapter = MCP HTTP + CDP to the built fork on a fixture profile; never the user's real profile in CI"
+        data:
+          bookmarks: ["Fixture News", "Fixture Docs"]
+          session_marker: "fixture-logged-in"
+        status: "green"
+        tags: [core, launch]
+      - id: SC-001-b
+        red_verified: "2026-12-05"
+        test_ref: "tests/tdd/test_memory_optimized_browser_tdd.py::SC-001-b"
+        level: integration
+        title: v10 cookie/password crypto round-trip
+        given: a fixture Safe Storage password and plaintext values including unicode
+        when: values are encrypted v10-style and decrypted with the derived key
+        then: every decrypted value equals its plaintext
+        oracle: "decrypt_v10(encrypt_v10(pt, derive_key(pw)), derive_key(pw)) == pt for all fixture values; derive_key uses PBKDF2-HMAC-SHA1, salt 'saltysalt', 1003 iterations, 16-byte key"
+        doubles: real crypto and real SQLite; fixture key only — the user's Keychain is never read in tests
+        data:
+          plaintexts: ["fixture-Passw0rd!", "fixture-cookie-secret", "pässwörd-emoji-🔐"]
+          kdf: {salt: saltysalt, iterations: 1003, key_len: 16}
+        status: "green"
+        tags: [crypto]
+      - id: SC-001-c
+        red_verified: "2026-12-05"
+        test_ref: "tests/tdd/test_memory_optimized_browser_tdd.py::SC-001-c"
+        level: integration
+        title: Fixture profile generator produces a Chrome-compatible profile
+        given: a destination directory and a fixture key
+        when: the fixture profile generator runs
+        then: Cookies and Login Data SQLite tables hold v10-encrypted fixture rows and Bookmarks JSON holds the fixture roots
+        oracle: "generated Cookies/Login Data open via sqlite3 and each encrypted value decrypts to the fixture plaintext with the fixture key; Bookmarks JSON parses and contains both fixture bookmark names"
+        doubles: real filesystem (tmp_path), real SQLite
+        status: "green"
+        tags: [fixtures]
+      - id: SC-001-d
+        red_verified: "2026-12-05"
+        test_ref: "tests/tdd/test_memory_optimized_browser_tdd.py::SC-001-d"
+        level: unit
+        title: Bookmark JSON parsing preserves names, URLs, folders
+        given: a Chrome Bookmarks JSON document with nested folders and 3 URLs
+        when: it is parsed into a bookmark list
+        then: all 3 (name, url) pairs appear and folder structure is preserved
+        oracle: "parsed list == expected (name, url, folder-path) triples for the fixture document"
+        doubles: none — pure function
+        status: "green"
+  - id: REQ-002
+    text: When Chrome is running at launch, the fork refuses with the quit-Chrome dialog and writes nothing to the Chrome profile.
+    priority: P0
+    type: functional
+    prd_ref: "§5 S1 error criterion; Flow L CHECK_CHROME; A-002"
+    scenarios:
+      - id: SC-002-a
+        red_verified: "2026-12-05"
+        test_ref: "tests/tdd/test_memory_optimized_browser_tdd.py::SC-002-a"
+        level: unit
+        title: Guard decision refuses while Chrome runs
+        given: chrome_running=True with all other guard inputs valid
+        when: the guard state is evaluated
+        then: the decision is REFUSE_CHROME
+        oracle: "evaluate_guard_state(chrome_running=True, ...) == REFUSE_CHROME"
+        doubles: none — pure decision function
+        status: "green"
+        negative: true
+      - id: SC-002-b
+        red_verified: "2026-12-05"
+        test_ref: "tests/tdd/test_memory_optimized_browser_tdd.py::SC-002-b"
+        level: integration
+        title: Chrome-running refusal leaves the profile byte-identical
+        given: a fixture profile and a hashed manifest of every file
+        when: the guard runner executes with Chrome simulated as running
+        then: the decision is REFUSE_CHROME and the manifest is unchanged
+        oracle: "sha256 manifest before == after AND decision == REFUSE_CHROME"
+        doubles: real filesystem; Chrome process state simulated
+        status: "green"
+        negative: true
+        tags: [data-safety]
+      - id: SC-002-c
+        red_verified: "2026-12-05"
+        test_ref: "tests/tdd/test_memory_optimized_browser_tdd.py::SC-002-c"
+        level: acceptance
+        title: Refusal dialogs and the quit-and-continue path
+        given: the fork is launched under each refusal condition (Chrome running; profile newer; backup failure)
+        when: the guard refuses
+        then: the dialog shows the spec's exact message; for Chrome-running, [Quit Chrome and Continue] quits Chrome cleanly and relaunch reaches RUNNING
+        oracle: "dialog text matches the spec message for each condition (parameterized); after quit-and-continue, launch().status == 'running'; no force-kill is ever issued"
+        doubles: BrowserDriver port stubbed at red; real adapter drives the built fork's dialogs
+        status: "green"
+        tags: [launch, dialogs]
+      - id: SC-002-d
+        red_verified: "2026-12-05"
+        test_ref: "tests/tdd/test_memory_optimized_browser_tdd.py::SC-002-d"
+        level: unit
+        title: Guard dialog messages match the spec verbatim
+        given: each refusal decision code
+        when: the dialog message is formatted
+        then: the text equals the spec's message for that refusal
+        oracle: "format_guard_message(REFUSE_CHROME) == 'Google Chrome is using this profile. Quit Chrome to continue.' and the backup-failure message starts 'Backup failed:' and the did-not-quit message equals 'Chrome did not quit. Quit it manually and relaunch.'"
+        doubles: none — pure function
+        status: "green"
+      - id: SC-002-e
+        red_verified: "2026-12-05"
+        test_ref: "tests/tdd/test_memory_optimized_browser_tdd.py::SC-002-e"
+        level: unit
+        title: Guard order is Chrome, version, backup, keychain
+        given: a launch with multiple failing conditions
+        when: the guard state machine advances
+        then: refusals fire in the order CHECK_CHROME, CHECK_VERSION, BACKUP, KEYCHAIN
+        oracle: "transition trace from any multi-failure input visits checks in the spec order; e.g. chrome_running=True AND profile newer → REFUSE_CHROME (not REFUSE_VERSION)"
+        doubles: none — pure state machine
+        status: "green"
+  - id: REQ-003
+    text: A profile whose version is newer than the fork's Chromium base is refused with a message naming both versions and zero writes.
+    priority: P0
+    type: functional
+    prd_ref: "§5 S2; Flow L CHECK_VERSION"
+    scenarios:
+      - id: SC-003-a
+        red_verified: "2026-12-05"
+        test_ref: "tests/tdd/test_memory_optimized_browser_tdd.py::SC-003-a"
+        level: unit
+        title: Version comparison boundaries
+        given: profile/base version pairs (newer, equal, older; multi-digit components)
+        when: versions are compared
+        then: newer refuses, equal and older proceed
+        oracle: "compare_versions('140.0.1','140.0.0') > 0; ('140.0.0','140.0.0') == 0; ('139.9.9','140.0.0') < 0; ('140.0.10','140.0.9') > 0; evaluate → REFUSE_VERSION only when profile > base"
+        doubles: none — pure function
+        data:
+          pairs: [["140.0.1", "140.0.0"], ["140.0.0", "140.0.0"], ["139.9.9", "140.0.0"], ["140.0.10", "140.0.9"]]
+        status: "green"
+      - id: SC-003-b
+        red_verified: "2026-12-05"
+        test_ref: "tests/tdd/test_memory_optimized_browser_tdd.py::SC-003-b"
+        level: integration
+        title: Version refusal names both versions and writes nothing
+        given: a fixture profile stamped newer than the fork base
+        when: the guard runner executes
+        then: the message contains both version strings and the profile manifest is unchanged
+        oracle: "profile version in message AND base version in message AND sha256 manifest before == after"
+        doubles: real filesystem; fixture profile
+        status: "green"
+        negative: true
+        tags: [data-safety]
+      - id: SC-003-c
+        red_verified: "2026-12-05"
+        test_ref: "tests/tdd/test_memory_optimized_browser_tdd.py::SC-003-c"
+        level: unit
+        title: Version refusal message interpolates both versions
+        given: profile version 141.0.2 and base version 140.0.1
+        when: the refusal message is formatted
+        then: both version strings appear in the spec's sentence
+        oracle: "message contains '141.0.2' and '140.0.1' and matches the spec pattern 'This profile was last used by Chrome … newer than this browser's Chromium base …'"
+        doubles: none — pure function
+        status: "green"
+  - id: REQ-004
+    text: A failed backup refuses launch with the failure reason and zero writes to the profile.
+    priority: P0
+    type: functional
+    prd_ref: "Flow L BACKUP refusal"
+    scenarios:
+      - id: SC-004-a
+        red_verified: "2026-12-05"
+        test_ref: "tests/tdd/test_memory_optimized_browser_tdd.py::SC-004-a"
+        level: unit
+        title: Backup failure decision
+        given: backup_result=FAILED with other inputs valid
+        when: the guard state is evaluated
+        then: the decision is REFUSE_BACKUP
+        oracle: "evaluate_guard_state(backup_result=FAILED, ...) == REFUSE_BACKUP"
+        doubles: none — pure decision function
+        status: "green"
+        negative: true
+      - id: SC-004-b
+        red_verified: "2026-12-05"
+        test_ref: "tests/tdd/test_memory_optimized_browser_tdd.py::SC-004-b"
+        level: integration
+        title: Clone failure refuses and writes nothing
+        given: a fixture profile and a read-only backup root that makes clonefile fail
+        when: the guard runner executes
+        then: the decision is REFUSE_BACKUP, the message contains the reason, and the profile manifest is unchanged
+        oracle: "decision == REFUSE_BACKUP AND 'Backup failed:' in message AND manifest before == after"
+        doubles: real filesystem; failure induced by permissions on a tmp backup root
+        status: "green"
+        negative: true
+        tags: [data-safety]
+  - id: REQ-005
+    text: Keychain denial or decrypt failure launches in degraded mode with a banner and a retry path; bookmarks and history remain available.
+    priority: P0
+    type: functional
+    prd_ref: "§5 S1 error criterion; A-011; R-003"
+    scenarios:
+      - id: SC-005-a
+        red_verified: "2026-12-05"
+        test_ref: "tests/tdd/test_memory_optimized_browser_tdd.py::SC-005-a"
+        level: unit
+        title: Keychain denial degrades instead of refusing
+        given: keychain_state=DENIED with other inputs valid
+        when: the guard state is evaluated
+        then: the decision is RUNNING_DEGRADED, not a refusal
+        oracle: "evaluate_guard_state(keychain_state='DENIED', ...) == RUNNING_DEGRADED"
+        doubles: none — pure decision function
+        status: "green"
+      - id: SC-005-b
+        red_verified: "2026-12-05"
+        test_ref: "tests/tdd/test_memory_optimized_browser_tdd.py::SC-005-b"
+        level: acceptance
+        title: Degraded launch banner and retry
+        given: Keychain consent denied on a fixture profile
+        when: the fork launches
+        then: the banner shows the spec text, bookmarks and history work, and Settings offers retry
+        oracle: "banner contains 'Chrome passwords and cookies are unavailable (Keychain access denied)' AND bookmarks readable AND history readable AND retry action exists in Shared Profile settings"
+        doubles: BrowserDriver port stubbed at red; fixture keychain, never the user's
+        status: "green"
+        tags: [degraded]
+      - id: SC-005-c
+        red_verified: "2026-12-05"
+        test_ref: "tests/tdd/test_memory_optimized_browser_tdd.py::SC-005-c"
+        level: unit
+        title: Degraded capability table
+        given: the RUNNING_DEGRADED state
+        when: capabilities are queried
+        then: bookmarks and history are enabled; password and cookie decryption are disabled
+        oracle: "degraded_capabilities() == {bookmarks: True, history: True, passwords: False, cookies: False}"
+        doubles: none — pure function
+        status: "green"
+  - id: REQ-006
+    text: The first launch creates a first-use backup at mode 0700 whose content matches the profile, and the Shared Profile panel lists it.
+    priority: P0
+    type: functional
+    prd_ref: "§5 S2; A-003; Flow L BACKUP"
+    scenarios:
+      - id: SC-006-a
+        red_verified: "2026-12-05"
+        test_ref: "tests/tdd/test_memory_optimized_browser_tdd.py::SC-006-a"
+        level: integration
+        title: Backup is atomic, complete, and 0700
+        given: a fixture profile and an empty backup root
+        when: create_backup runs
+        then: the backup directory exists at mode 0700, its manifest equals the source, and no temp remnants remain
+        oracle: "stat(backup_dir).mode & 0o777 == 0o700 AND sha256 manifest(backup) == manifest(source) AND no '*.tmp*' entries in backup root"
+        doubles: real filesystem (tmp_path); APFS clonefile where available, copy fallback otherwise
+        status: "green"
+        tags: [data-safety]
+      - id: SC-006-b
+        red_verified: "2026-12-05"
+        test_ref: "tests/tdd/test_memory_optimized_browser_tdd.py::SC-006-b"
+        level: acceptance
+        title: Panel lists the first-use backup
+        given: a first launch has completed
+        when: the Shared Profile panel is opened
+        then: the first-use backup is listed with its timestamp
+        oracle: "panel('shared_profile').backups contains an entry flagged first_use with a timestamp"
+        doubles: BrowserDriver port stubbed at red
+        status: "green"
+  - id: REQ-007
+    text: Restore with typed confirmation RESTORE makes the profile match the chosen backup; any other confirmation refuses with zero writes; the dialog names the loss window.
+    priority: P0
+    type: functional
+    prd_ref: "§5 S2; Flow R"
+    scenarios:
+      - id: SC-007-a
+        red_verified: "2026-12-05"
+        test_ref: "tests/tdd/test_memory_optimized_browser_tdd.py::SC-007-a"
+        level: integration
+        title: Restore reproduces the backup exactly
+        given: a fixture profile, a backup, and mutations after the backup
+        when: restore runs with confirmation RESTORE
+        then: the profile manifest equals the backup manifest
+        oracle: "sha256 manifest(profile after restore) == manifest(backup)"
+        doubles: real filesystem
+        status: "green"
+        tags: [data-safety]
+      - id: SC-007-b
+        red_verified: "2026-12-05"
+        test_ref: "tests/tdd/test_memory_optimized_browser_tdd.py::SC-007-b"
+        level: integration
+        title: Wrong confirmation refuses with zero writes
+        given: a fixture profile and a backup
+        when: restore runs with confirmation 'restore' or ''
+        then: restore refuses and the profile manifest is unchanged
+        oracle: "restore returns refusal for each wrong confirmation AND manifest before == after"
+        doubles: real filesystem
+        status: "green"
+        negative: true
+        tags: [data-safety]
+      - id: SC-007-c
+        red_verified: "2026-12-05"
+        test_ref: "tests/tdd/test_memory_optimized_browser_tdd.py::SC-007-c"
+        level: acceptance
+        title: Restore dialog names what will be lost
+        given: a backup with timestamp T
+        when: the restore preview is shown
+        then: the dialog states that all profile changes since T will be lost
+        oracle: "dialog text contains T and 'All profile changes since' and 'will be lost'"
+        doubles: BrowserDriver port stubbed at red
+        status: "green"
+      - id: SC-007-d
+        red_verified: "2026-12-05"
+        test_ref: "tests/tdd/test_memory_optimized_browser_tdd.py::SC-007-d"
+        level: unit
+        title: Confirmation validation is exact
+        given: confirmation strings RESTORE, restore, Restore, '', ' RESTORE'
+        when: validation runs
+        then: only the exact string RESTORE is accepted
+        oracle: "validate_confirmation(s) is True only for s == 'RESTORE'"
+        doubles: none — pure function
+        status: "green"
+  - id: REQ-008
+    text: With the identical 20-tab fixture workload after 10 minutes idle, the fork's total phys_footprint is at most 0.70 of Chrome's, measured with footprint(1) on the same Mac, and the report is published with method and fixture hash.
+    priority: P0
+    type: non-functional
+    prd_ref: "§3 KPI; §13; DL-008"
+    scenarios:
+      - id: SC-008-a
+        red_verified: "2026-12-05"
+        test_ref: "tests/tdd/test_memory_optimized_browser_tdd.py::SC-008-a"
+        level: acceptance
+        title: Memory KPI at the release gate
+        given: both browsers loaded with tests/benchmark/workload.json (20 tabs) and 10 minutes idle
+        when: the benchmark harness measures and reports
+        then: ratio ≤ 0.70 and the report carries method, fixture hash, macOS version, date
+        oracle: "report.ratio <= 0.70 AND validate_report(report) passes AND report published to README at the gate"
+        doubles: "real Chrome and real fork builds required at green; harness measurement port stubbed at red (returns ratio 1.0)"
+        status: "red"
+        tags: [nfr, memory, gate]
+      - id: SC-008-b
+        red_verified: "2026-12-05"
+        test_ref: "tests/tdd/test_memory_optimized_browser_tdd.py::SC-008-b"
+        level: unit
+        title: Ratio computation sums per-process footprints
+        given: fork footprints [100, 200] MB and chrome footprints [300, 400] MB
+        when: the ratio is computed
+        then: ratio == 300/700
+        oracle: "abs(compute_ratio([100,200],[300,400]) - 3.0/7.0) < 1e-9"
+        doubles: none — pure function
+        status: "green"
+      - id: SC-008-c
+        red_verified: "2026-12-05"
+        test_ref: "tests/tdd/test_memory_optimized_browser_tdd.py::SC-008-c"
+        level: unit
+        title: footprint(1) output parsing
+        given: a captured footprint(1) text fixture with 3 processes
+        when: it is parsed
+        then: the per-process phys_footprint values match the fixture
+        oracle: "parse_footprint(fixture_text) == fixture values dict (process name → bytes)"
+        doubles: none — pure parser; fixture text committed
+        status: "green"
+      - id: SC-008-d
+        red_verified: "2026-12-05"
+        test_ref: "tests/tdd/test_memory_optimized_browser_tdd.py::SC-008-d"
+        level: unit
+        title: Benchmark report schema validation
+        given: reports missing each required field in turn
+        when: validation runs
+        then: a complete report passes and each incomplete report fails
+        oracle: "validate_report(complete) is True; validate_report(without ratio/method/fixture_hash/macos_version/date) is False for each removal"
+        doubles: none — pure function
+        status: "green"
+  - id: REQ-009
+    text: A background tab hidden for 300 seconds is frozen; visible tabs are never frozen.
+    priority: P0
+    type: functional
+    prd_ref: "§5 S3; §13; DL-009"
+    scenarios:
+      - id: SC-009-a
+        red_verified: "2026-12-05"
+        test_ref: "tests/tdd/test_memory_optimized_browser_tdd.py::SC-009-a"
+        level: unit
+        title: Freeze threshold boundaries
+        given: hidden durations 299, 300, 301 seconds and a visible tab
+        when: the freeze policy is evaluated
+        then: 299 → no freeze; 300 and 301 → freeze; visible → never freeze
+        oracle: "should_freeze(299, visible=False) is False; should_freeze(300, False) is True; should_freeze(301, False) is True; should_freeze(9999, visible=True) is False"
+        doubles: none — pure function
+        status: "green"
+      - id: SC-009-b
+        red_verified: "2026-12-05"
+        test_ref: "tests/tdd/test_memory_optimized_browser_tdd.py::SC-009-b"
+        level: acceptance
+        title: Hidden tab shows frozen state at 300 s
+        given: a tab hidden for 300 seconds in the running fork
+        when: tab state is queried
+        then: the tab reports frozen
+        oracle: "driver.tab_state(tab_id) == 'frozen' after 300 s hidden (clock injection or real wait at green)"
+        doubles: BrowserDriver port stubbed at red
+        status: "green"
+        tags: [memory]
+      - id: SC-009-c
+        red_verified: "2026-12-05"
+        test_ref: "tests/tdd/test_memory_optimized_browser_tdd.py::SC-009-c"
+        level: unit
+        title: Hidden duration resets on visibility change
+        given: visibility events hidden at t0, visible at t0+200, hidden at t0+250
+        when: hidden duration is computed at t0+400
+        then: the continuous hidden span is 150 seconds, not 400
+        oracle: "compute_hidden_duration(events, now=t0+400) == 150"
+        doubles: none — pure function
+        status: "green"
+  - id: REQ-010
+    text: A frozen tab is discarded after 1800 seconds or at macOS memory-pressure warning (LRU first), and activating a discarded tab reloads the same URL.
+    priority: P0
+    type: functional
+    prd_ref: "§5 S3; §13; A-012"
+    scenarios:
+      - id: SC-010-a
+        red_verified: "2026-12-05"
+        test_ref: "tests/tdd/test_memory_optimized_browser_tdd.py::SC-010-a"
+        level: unit
+        title: Discard boundaries, pressure, and LRU order
+        given: frozen ages 1799/1800, a pressure-warning event, and 3 frozen tabs with distinct last-use times
+        when: the discard policy is evaluated
+        then: 1799 → no; 1800 → yes; pressure + frozen → yes regardless of age; discard order is LRU first
+        oracle: "should_discard(1799, pressure=False) is False; should_discard(1800, False) is True; should_discard(10, pressure=True) is True; select_discard_order(tabs) == tabs sorted by last_use ascending"
+        doubles: none — pure function
+        status: "green"
+      - id: SC-010-b
+        red_verified: "2026-12-05"
+        test_ref: "tests/tdd/test_memory_optimized_browser_tdd.py::SC-010-b"
+        level: acceptance
+        title: Discarded tab reloads the same URL
+        given: a discarded tab whose original URL is U
+        when: the tab is activated
+        then: it reloads and its URL equals U
+        oracle: "driver.activate(tab_id).url == U"
+        doubles: BrowserDriver port stubbed at red
+        status: "green"
+        tags: [memory]
+  - id: REQ-011
+    text: An agent with a valid token can open tabs, navigate, click, and take screenshots through MCP, with screenshots returning within 2 seconds.
+    priority: P0
+    type: functional
+    prd_ref: "§5 S4; §13"
+    scenarios:
+      - id: SC-011-a
+        red_verified: "2026-12-05"
+        test_ref: "tests/tdd/test_memory_optimized_browser_tdd.py::SC-011-a"
+        level: acceptance
+        title: MCP drives a page end to end
+        given: the MCP server on and a valid token
+        when: the agent calls tabs_open, navigate, click, screenshot against a fixture page
+        then: the page loads, the click's DOM effect is observable, and the screenshot returns within 2000 ms
+        oracle: "navigate result URL == target AND post-click DOM contains the fixture effect marker AND screenshot bytes > 0 AND elapsed_ms <= 2000"
+        doubles: BrowserDriver/McpClient ports stubbed at red; real adapter = MCP HTTP to the built fork
+        status: "green"
+        tags: [mcp, core]
+      - id: SC-011-b
+        red_verified: "2026-12-05"
+        test_ref: "tests/tdd/test_memory_optimized_browser_tdd.py::SC-011-b"
+        level: contract
+        title: Tool results conform to the MCP result schema
+        given: a valid token
+        when: each of tabs_open, navigate, click, screenshot is called
+        then: every response validates against the MCP tool-result schema (content array, isError flag)
+        oracle: "jsonschema validation passes for all 4 responses against the MCP tool-result schema"
+        doubles: McpClient port stubbed at red (returns non-conforming empty body)
+        status: "green"
+        tags: [mcp]
+  - id: REQ-012
+    text: A missing or invalid MCP token returns HTTP 401 with no data, and the auth failure is counted in the audit log.
+    priority: P0
+    type: functional
+    prd_ref: "§5 S4 error criterion; Flow A"
+    scenarios:
+      - id: SC-012-a
+        red_verified: "2026-12-05"
+        test_ref: "tests/tdd/test_memory_optimized_browser_tdd.py::SC-012-a"
+        level: contract
+        title: 401 on missing and invalid tokens
+        given: the MCP server on
+        when: a tool is called with no token and with a wrong token
+        then: both return 401 with an MCP error envelope and no tool data, and the auth-failure counter increments
+        oracle: "status == 401 for both calls AND response has no result content AND audit.auth_failures == prior + 2"
+        doubles: McpClient port stubbed at red (returns 200 for everything)
+        status: "green"
+        negative: true
+        tags: [mcp, security]
+  - id: REQ-013
+    text: No MCP response ever contains a plaintext stored password or cookie value; autofill fills the matched form without returning the value.
+    priority: P0
+    type: functional
+    prd_ref: "§5 S5; DL-006"
+    scenarios:
+      - id: SC-013-a
+        red_verified: "2026-12-05"
+        test_ref: "tests/tdd/test_memory_optimized_browser_tdd.py::SC-013-a"
+        level: acceptance
+        title: Full-tool secret sweep
+        given: a fixture profile with known secret strings and a valid token
+        when: every MCP tool is called with arguments that would surface secrets
+        then: no serialized response contains any fixture secret string
+        oracle: "for every tool response: scan_secrets(response, fixture_secrets) == []"
+        doubles: BrowserDriver/McpClient ports stubbed at red; fixture secrets only
+        data:
+          secrets: ["fixture-Passw0rd!", "fixture-cookie-secret"]
+        status: "green"
+        tags: [security, core]
+      - id: SC-013-b
+        red_verified: "2026-12-05"
+        test_ref: "tests/tdd/test_memory_optimized_browser_tdd.py::SC-013-b"
+        level: acceptance
+        title: Autofill fills without revealing
+        given: a fixture login form and a saved login
+        when: autofill_password is called
+        then: the form fields are filled in-page and the response contains no password value
+        oracle: "page DOM password field non-empty via evaluate_script on the http fixture page AND 'fixture-Passw0rd!' not in serialized response"
+        doubles: ports stubbed at red
+        status: "green"
+        tags: [security]
+      - id: SC-013-c
+        red_verified: "2026-12-05"
+        test_ref: "tests/tdd/test_memory_optimized_browser_tdd.py::SC-013-c"
+        level: unit
+        title: Secret scanner detects planted secrets
+        given: serialized payloads with a planted secret in nested JSON, base64, and plain text
+        when: the scanner runs
+        then: each planted secret is reported; clean payloads report nothing
+        oracle: "scan_secrets finds the fixture secret in all 3 planted shapes and returns [] for clean payloads"
+        doubles: none — pure function
+        status: "green"
+  - id: REQ-014
+    text: MCP navigate and evaluate_script on chrome://, devtools://, or file:// URLs return 403 and are audited; http/https are accepted.
+    priority: P0
+    type: functional
+    prd_ref: "§5 S5 error criterion; A-015"
+    scenarios:
+      - id: SC-014-a
+        red_verified: "2026-12-05"
+        test_ref: "tests/tdd/test_memory_optimized_browser_tdd.py::SC-014-a"
+        level: contract
+        title: Scheme denial matrix
+        given: a valid token
+        when: navigate and evaluate_script are called on chrome://settings/passwords, devtools://devtools/bundled/inspector.html, and file:///etc/passwd
+        then: all 6 combinations return 403 and are audited
+        oracle: "status == 403 for each of the 6 combinations AND audit.denied_schemes == prior + 6"
+        doubles: McpClient port stubbed at red
+        status: "green"
+        negative: true
+        tags: [security]
+      - id: SC-014-b
+        red_verified: "2026-12-05"
+        test_ref: "tests/tdd/test_memory_optimized_browser_tdd.py::SC-014-b"
+        level: unit
+        title: URL scheme classifier
+        given: URLs with schemes http, https, chrome, devtools, file, about, data, javascript
+        when: each is classified
+        then: only http and https are allowed
+        oracle: "classify_scheme(url) == 'allow' exactly for http/https; 'deny' for all others"
+        doubles: none — pure function
+        status: "green"
+  - id: REQ-015
+    text: The MCP server binds 127.0.0.1 only, the token is 256-bit random, and mcp.json is written at mode 0600 with endpoint and token.
+    priority: P0
+    type: constraint
+    prd_ref: "§13; §6; DL-007"
+    scenarios:
+      - id: SC-015-a
+        red_verified: "2026-12-05"
+        test_ref: "tests/tdd/test_memory_optimized_browser_tdd.py::SC-015-a"
+        level: unit
+        title: Token is 256-bit random and unique
+        given: 100 token generations
+        when: tokens are generated
+        then: each is 64 hex characters and all 100 are distinct
+        oracle: "all(len(t) == 64 and t matches [0-9a-f]{64}) AND len(set(tokens)) == 100"
+        doubles: none — real secrets module
+        status: "green"
+        tags: [security]
+      - id: SC-015-b
+        red_verified: "2026-12-05"
+        test_ref: "tests/tdd/test_memory_optimized_browser_tdd.py::SC-015-b"
+        level: integration
+        title: mcp.json contents and permissions
+        given: a generated token and endpoint
+        when: mcp.json is written
+        then: the file is mode 0600 and contains the endpoint URL and token
+        oracle: "stat(mcp.json).mode & 0o777 == 0o600 AND json['url'] == endpoint AND json['token'] == token"
+        doubles: real filesystem (tmp_path)
+        status: "green"
+        tags: [security]
+      - id: SC-015-c
+        red_verified: "2026-12-05"
+        test_ref: "tests/tdd/test_memory_optimized_browser_tdd.py::SC-015-c"
+        level: contract
+        title: Loopback-only bind
+        given: the MCP server running
+        when: connections are attempted via 127.0.0.1 and via the machine's non-loopback interface
+        then: loopback connects; non-loopback is refused
+        oracle: "loopback TCP connect succeeds AND non-loopback connect to the same port is refused"
+        doubles: McpClient port stubbed at red; real adapter checks the live socket at green
+        status: "green"
+        tags: [security]
+  - id: REQ-016
+    text: The fork never writes to or overwrites Chrome's Keychain item; access is read-only with user consent.
+    priority: P0
+    type: constraint
+    prd_ref: "§7 constraints; §12; TALOS-2026-2444 note"
+    scenarios:
+      - id: SC-016-a
+        red_verified: "2026-12-05"
+        test_ref: "tests/tdd/test_memory_optimized_browser_tdd.py::SC-016-a"
+        level: acceptance
+        title: Keychain item unchanged after a full session
+        given: a fixture keychain item with a hashed value and ACL
+        when: the fork launches, autofills, and browses on the fixture profile
+        then: the item's value and ACL hashes are unchanged
+        oracle: "hash(item value + ACL) before == after"
+        doubles: fixture keychain only — the user's real Keychain is never touched in tests
+        status: "green"
+        tags: [security, data-safety]
+      - id: SC-016-b
+        red_verified: "2026-12-05"
+        test_ref: "tests/tdd/test_memory_optimized_browser_tdd.py::SC-016-b"
+        level: integration
+        title: Launch issues zero keychain write operations
+        given: a recording mock keychain client
+        when: the launch path runs with it
+        then: zero write/overwrite/delete operations are recorded (the interaction IS the requirement)
+        oracle: "len([op for op in mock.operations if op.kind in ('write','overwrite','delete')]) == 0"
+        doubles: keychain mocked (recording); everything else real
+        status: "green"
+        negative: true
+        tags: [security]
+  - id: REQ-017
+    text: Page-load p95 across the fixture workload is at most Chrome's p95 plus 10 percent.
+    priority: P0
+    type: non-functional
+    prd_ref: "§3 guardrail metrics"
+    scenarios:
+      - id: SC-017-a
+        red_verified: "2026-12-05"
+        test_ref: "tests/tdd/test_memory_optimized_browser_tdd.py::SC-017-a"
+        level: acceptance
+        title: Load-time guardrail at the release gate
+        given: both browsers loading the 20-tab fixture
+        when: the harness records page-load times
+        then: fork p95 ≤ chrome p95 × 1.10
+        oracle: "report.p95_fork <= report.p95_chrome * 1.10"
+        doubles: real builds at green; harness port stubbed at red
+        status: "red"
+        tags: [nfr, gate]
+      - id: SC-017-b
+        red_verified: "2026-12-05"
+        test_ref: "tests/tdd/test_memory_optimized_browser_tdd.py::SC-017-b"
+        level: unit
+        title: Guardrail comparison boundary
+        given: chrome p95 1000 ms and fork p95 1100 ms and 1101 ms
+        when: the guardrail is evaluated
+        then: 1100 passes; 1101 fails
+        oracle: "load_p95_ok(1100, 1000) is True; load_p95_ok(1101, 1000) is False"
+        doubles: none — pure function
+        status: "green"
+      - id: SC-017-c
+        red_verified: "2026-12-05"
+        test_ref: "tests/tdd/test_memory_optimized_browser_tdd.py::SC-017-c"
+        level: unit
+        title: p95 computation from samples
+        given: 100 load-time samples 1..100 ms
+        when: p95 is computed
+        then: p95 == 95 ms (nearest-rank)
+        oracle: "compute_p95(list(range(1,101))) == 95"
+        doubles: none — pure function
+        status: "green"
+  - id: REQ-018
+    text: The MCP server's idle overhead is at most 50 MB RSS.
+    priority: P0
+    type: non-functional
+    prd_ref: "§3 guardrail; §13"
+    scenarios:
+      - id: SC-018-a
+        red_verified: "2026-12-05"
+        test_ref: "tests/tdd/test_memory_optimized_browser_tdd.py::SC-018-a"
+        level: acceptance
+        title: MCP idle footprint
+        given: the fork running with the MCP server on and no agent activity for 60 s
+        when: the harness measures the server component's footprint
+        then: idle overhead ≤ 50 MB
+        oracle: "report.mcp_idle_mb <= 50"
+        doubles: real build at green; harness port stubbed at red
+        status: "red"
+        tags: [nfr, memory]
+  - id: REQ-019
+    text: Backup retention keeps the first-use backup plus the 3 most recent rolling backups.
+    priority: P1
+    type: functional
+    prd_ref: "§13; A-003"
+    scenarios:
+      - id: SC-019-a
+        red_verified: "2026-12-05"
+        test_ref: "tests/tdd/test_memory_optimized_browser_tdd.py::SC-019-a"
+        level: unit
+        title: Retention selection boundaries
+        given: backup sets of 4 (first-use + 3) and 6 (first-use + 5) with ordered timestamps
+        when: retention selection runs
+        then: 4 → all kept; 6 → first-use + 3 newest kept, 2 oldest rolling dropped
+        oracle: "select_retained(set4) == set4; select_retained(set6) == {first_use} ∪ {3 newest rolling}"
+        doubles: none — pure function
+        status: "green"
+  - id: REQ-020
+    text: The Memory panel renders stats within 200 ms, refreshes every 5 s, and a changed threshold takes effect on the next timer cycle.
+    priority: P1
+    type: functional
+    prd_ref: "§5 S6; §6"
+    scenarios:
+      - id: SC-020-a
+        red_verified: "2026-12-05"
+        test_ref: "tests/tdd/test_memory_optimized_browser_tdd.py::SC-020-a"
+        level: acceptance
+        title: Panel latency, refresh, and threshold relaxation
+        given: tabs open in the running fork
+        when: the Memory panel is opened and a threshold is changed
+        then: stats render ≤ 200 ms, refresh interval is 5 s, and the next cycle uses the new threshold
+        oracle: "panel_latency_ms <= 200 AND refresh_interval_s == 5 AND next-cycle policy uses the updated threshold"
+        doubles: BrowserDriver port stubbed at red
+        status: "green"
+      - id: SC-020-b
+        red_verified: "2026-12-05"
+        test_ref: "tests/tdd/test_memory_optimized_browser_tdd.py::SC-020-b"
+        level: unit
+        title: Threshold update applies next cycle
+        given: a current freeze threshold of 300 and an update to 600 mid-cycle
+        when: the next cycle evaluates
+        then: the cycle uses 600, and the in-flight cycle used 300
+        oracle: "next_cycle_threshold(current=300, updated=600) == 600 AND the running cycle's captured threshold remains 300"
+        doubles: none — pure function
+        status: "green"
+      - id: SC-020-c
+        red_verified: "2026-12-05"
+        test_ref: "tests/tdd/test_memory_optimized_browser_tdd.py::SC-020-c"
+        level: unit
+        title: Panel stats aggregation
+        given: per-process footprints and tab states for 3 sites
+        when: panel stats are aggregated
+        then: per-site totals, process counts, and frozen/discarded counts are correct
+        oracle: "aggregate_site_stats(fixture) == expected per-site sums and counts"
+        doubles: none — pure function
+        status: "green"
+  - id: REQ-021
+    text: Rotating the MCP token makes existing clients receive 401 on their next call, and mcp.json is updated at mode 0600 with the new token.
+    priority: P1
+    type: functional
+    prd_ref: "§5 S7"
+    scenarios:
+      - id: SC-021-a
+        red_verified: "2026-12-05"
+        test_ref: "tests/tdd/test_memory_optimized_browser_tdd.py::SC-021-a"
+        level: acceptance
+        title: Token rotation invalidates old clients
+        given: a connected agent holding token T1
+        when: the user rotates the token to T2
+        then: T1 calls return 401, T2 calls succeed, and mcp.json holds T2 at 0600
+        oracle: "call(T1).status == 401 AND call(T2).status == 200 AND json['token'] == T2 AND file mode 0600"
+        doubles: ports stubbed at red; real filesystem for the file check
+        status: "green"
+        tags: [security]
+  - id: REQ-022
+    text: MCP requests beyond 60 per second per client receive 429.
+    priority: P1
+    type: functional
+    prd_ref: "§13; A-006"
+    scenarios:
+      - id: SC-022-a
+        red_verified: "2026-12-05"
+        test_ref: "tests/tdd/test_memory_optimized_browser_tdd.py::SC-022-a"
+        level: contract
+        title: Rate limit enforced
+        given: a valid token
+        when: 61 requests are sent within one second
+        then: the 61st receives 429
+        oracle: "requests 1..60 status != 429 AND request 61 status == 429"
+        doubles: McpClient port stubbed at red
+        status: "green"
+        tags: [mcp]
+      - id: SC-022-b
+        red_verified: "2026-12-05"
+        test_ref: "tests/tdd/test_memory_optimized_browser_tdd.py::SC-022-b"
+        level: unit
+        title: Limiter window algorithm
+        given: a 60 req/s limiter
+        when: 60 admissions, a 61st attempt, and attempts after the window rolls
+        then: 60 admitted, 61st denied, post-window admitted again
+        oracle: "allow() True ×60 then False; after window advance allow() True"
+        doubles: none — pure algorithm with injected clock
+        status: "green"
+  - id: REQ-023
+    text: evaluate_script running longer than 30 seconds returns 504.
+    priority: P1
+    type: functional
+    prd_ref: "§13; Flow A errors"
+    scenarios:
+      - id: SC-023-a
+        red_verified: "2026-12-05"
+        test_ref: "tests/tdd/test_memory_optimized_browser_tdd.py::SC-023-a"
+        level: contract
+        title: Eval timeout
+        given: a valid token and a script that runs longer than 30 s
+        when: evaluate_script is called
+        then: the call returns 504
+        oracle: "status == 504 for the over-running script"
+        doubles: McpClient port stubbed at red; real adapter uses an infinite-loop fixture script at green
+        status: "green"
+  - id: REQ-024
+    text: MCP downloads land only in the default download directory, reject path traversal, and are capped at 500 MB.
+    priority: P1
+    type: functional
+    prd_ref: "§5 permission matrix; A-006"
+    scenarios:
+      - id: SC-024-a
+        red_verified: "2026-12-05"
+        test_ref: "tests/tdd/test_memory_optimized_browser_tdd.py::SC-024-a"
+        level: contract
+        title: Traversal rejected, default dir honored
+        given: a valid token
+        when: a download is requested with destination '../../outside.bin' and then with a normal filename
+        then: the traversal attempt returns a 4xx error and creates no file outside the default directory; the normal download lands in the default directory
+        oracle: "traversal status in 400..499 AND no file exists outside default dir AND normal download file exists inside default dir"
+        doubles: McpClient port stubbed at red; real tmp download dir
+        status: "green"
+        negative: true
+        tags: [security]
+      - id: SC-024-b
+        red_verified: "2026-12-05"
+        test_ref: "tests/tdd/test_memory_optimized_browser_tdd.py::SC-024-b"
+        level: unit
+        title: Download path validation
+        given: paths '../escape', '/etc/passwd', 'sub/../../escape', and 'normal.bin' against a default directory
+        when: path validation runs
+        then: only 'normal.bin' (resolved inside the default dir) is accepted
+        oracle: "check_download_path(p, default_dir) is True only for paths whose resolved location stays inside default_dir"
+        doubles: none — pure function (symlink escape case uses a tmp symlink fixture)"
+        status: "green"
+      - id: SC-024-c
+        red_verified: "2026-12-05"
+        test_ref: "tests/tdd/test_memory_optimized_browser_tdd.py::SC-024-c"
+        level: unit
+        title: Download size cap boundary
+        given: sizes 500 MB and 500 MB + 1 byte
+        when: size validation runs
+        then: 500 MB accepted; +1 byte rejected
+        oracle: "check_download_size(500*1024*1024) is True; check_download_size(500*1024*1024+1) is False"
+        doubles: none — pure function
+        status: "green"
+  - id: REQ-025
+    text: Agent history access is read-only (writes refused with the store unchanged); bookmarks support create, read, update, delete, list.
+    priority: P1
+    type: functional
+    prd_ref: "§5 permission matrix; A-008"
+    scenarios:
+      - id: SC-025-a
+        red_verified: "2026-12-05"
+        test_ref: "tests/tdd/test_memory_optimized_browser_tdd.py::SC-025-a"
+        level: contract
+        title: History write refused
+        given: a valid token and fixture history rows
+        when: a history-delete tool call is attempted
+        then: a 4xx MCP error returns and the history store is unchanged
+        oracle: "status in 400..499 AND history row count and hashes unchanged"
+        doubles: McpClient port stubbed at red
+        status: "green"
+        negative: true
+      - id: SC-025-b
+        red_verified: "2026-12-05"
+        test_ref: "tests/tdd/test_memory_optimized_browser_tdd.py::SC-025-b"
+        level: contract
+        title: Bookmarks CRUD round-trip
+        given: a valid token
+        when: create, list, update, delete are called in sequence
+        then: the created id is returned, the update is reflected in list, and delete removes it
+        oracle: "create returns id; list contains it; update changes the stored name; delete removes it from list"
+        doubles: McpClient port stubbed at red
+        status: "green"
+  - id: REQ-026
+    text: cookies_metadata returns exactly name, domain, path, expiry, size, secure, httpOnly — never a value field.
+    priority: P1
+    type: functional
+    prd_ref: "§5 permission matrix; DL-006"
+    scenarios:
+      - id: SC-026-a
+        red_verified: "2026-12-05"
+        test_ref: "tests/tdd/test_memory_optimized_browser_tdd.py::SC-026-a"
+        level: contract
+        title: Cookie metadata projection
+        given: a fixture profile with cookies and a valid token
+        when: cookies_metadata is called
+        then: each entry's key set equals the 7 metadata fields and no value appears
+        oracle: "set(entry.keys()) == {name,domain,path,expiry,size,secure,httpOnly} for every entry AND 'value' not in any entry"
+        doubles: McpClient port stubbed at red
+        status: "green"
+        tags: [security]
+  - id: REQ-027
+    text: Audit entries never contain secret values or page payloads and retain tool, redacted args, status, duration, client id; the log rotates at 10 MB keeping 3 files.
+    priority: P1
+    type: functional
+    prd_ref: "§9; §13; A-013"
+    scenarios:
+      - id: SC-027-a
+        red_verified: "2026-12-05"
+        test_ref: "tests/tdd/test_memory_optimized_browser_tdd.py::SC-027-a"
+        level: unit
+        title: Audit redaction
+        given: an audit entry carrying a fixture password, cookie value, screenshot bytes, and page text
+        when: redaction runs
+        then: no secret or payload survives and tool/status/duration/client id remain
+        oracle: "no fixture secret string in serialized output AND keys tool,status,duration_ms,client_id present"
+        doubles: none — pure function
+        status: "green"
+        tags: [security]
+      - id: SC-027-b
+        red_verified: "2026-12-05"
+        test_ref: "tests/tdd/test_memory_optimized_browser_tdd.py::SC-027-b"
+        level: integration
+        title: Log rotation 10 MB x 3
+        given: an audit log written past 25 MB
+        when: rotation runs
+        then: at most 3 files remain, each ≤ 10 MB
+        oracle: "file count <= 3 AND every file size <= 10*1024*1024"
+        doubles: real filesystem (tmp_path)
+        status: "green"
+  - id: REQ-028
+    text: The per-renderer V8 old-space cap is 1024 MB; a site OOMing 3 times within 10 minutes is exempted from the cap and logged.
+    priority: P1
+    type: functional
+    prd_ref: "§13; A-004; Flow M errors"
+    scenarios:
+      - id: SC-028-a
+        red_verified: "2026-12-05"
+        test_ref: "tests/tdd/test_memory_optimized_browser_tdd.py::SC-028-a"
+        level: unit
+        title: OOM exemption window
+        given: OOM event sets (2 within 10 min; 3 within 10 min; 3 spread over 11 min)
+        when: the exemption policy is evaluated
+        then: only 3-within-10-min exempts
+        oracle: "oom_exempt(2 events) False; oom_exempt(3 events within 600 s) True; oom_exempt(3 events spanning 660 s) False"
+        doubles: none — pure function with injected clock
+        status: "green"
+      - id: SC-028-b
+        red_verified: "2026-12-05"
+        test_ref: "tests/tdd/test_memory_optimized_browser_tdd.py::SC-028-b"
+        level: acceptance
+        title: Cap reported by memory_stats
+        given: the fork running with default settings
+        when: memory_stats is called
+        then: the reported V8 cap is 1024 MB
+        oracle: "stats.v8_cap_mb == 1024"
+        doubles: ports stubbed at red
+        status: "green"
+        tags: [memory]
+  - id: REQ-029
+    text: With the 20-tab fixture workload the fork runs at most 10 renderer processes, consolidated per site.
+    priority: P1
+    type: non-functional
+    prd_ref: "§13; A-005; DL-009"
+    scenarios:
+      - id: SC-029-a
+        red_verified: "2026-12-05"
+        test_ref: "tests/tdd/test_memory_optimized_browser_tdd.py::SC-029-a"
+        level: acceptance
+        title: Renderer count under the fixture
+        given: the 20-tab fixture loaded
+        when: memory_stats is queried
+        then: renderer process count ≤ 10
+        oracle: "stats.renderer_count <= 10"
+        doubles: real build at green; port stubbed at red
+        status: "green"
+        tags: [memory]
+      - id: SC-029-b
+        red_verified: "2026-12-05"
+        test_ref: "tests/tdd/test_memory_optimized_browser_tdd.py::SC-029-b"
+        level: unit
+        title: Process-per-site grouping respects the limit
+        given: 20 tabs across 12 sites and a limit of 10
+        when: process assignment runs
+        then: same-site tabs share a process and total processes ≤ 10
+        oracle: "assign_processes(tabs, limit=10): all tabs of a site map to one process id AND distinct process count <= 10"
+        doubles: none — pure function
+        status: "green"
+  - id: REQ-030
+    text: Cold start to first window is at most Chrome's cold start plus 20 percent, excluding first-launch backup time.
+    priority: P1
+    type: non-functional
+    prd_ref: "§13"
+    scenarios:
+      - id: SC-030-a
+        red_verified: "2026-12-05"
+        test_ref: "tests/tdd/test_memory_optimized_browser_tdd.py::SC-030-a"
+        level: acceptance
+        title: Cold-start guardrail
+        given: both browsers cold-started on the same Mac (backup excluded)
+        when: the harness times first window
+        then: fork ≤ chrome × 1.20
+        oracle: "report.cold_start_fork_s <= report.cold_start_chrome_s * 1.20"
+        doubles: real builds at green; harness port stubbed at red
+        status: "red"
+        tags: [nfr]
+      - id: SC-030-b
+        red_verified: "2026-12-05"
+        test_ref: "tests/tdd/test_memory_optimized_browser_tdd.py::SC-030-b"
+        level: unit
+        title: Cold-start comparison boundary
+        given: chrome 2.0 s and fork 2.4 s and 2.41 s
+        when: the guardrail is evaluated
+        then: 2.4 passes; 2.41 fails
+        oracle: "cold_start_ok(2.4, 2.0) is True; cold_start_ok(2.41, 2.0) is False"
+        doubles: none — pure function
+        status: "green"
+  - id: REQ-031
+    text: The browser tracks or traces nothing — zero telemetry, usage stats, or crash uploads; Google variations/usage endpoints are disabled while security component updates remain enabled; proven by network capture at the P0 release gate.
+    priority: P0
+    type: constraint
+    prd_ref: "§13; A-007; DL-005; DL-012"
+    scenarios:
+      - id: SC-031-a
+        red_verified: "2026-12-05"
+        test_ref: "tests/tdd/test_memory_optimized_browser_tdd.py::SC-031-a"
+        level: acceptance
+        title: Network capture shows no usage traffic
+        given: the fork running 10 minutes behind a capturing proxy
+        when: captured hosts are classified
+        then: zero requests to usage/variations endpoints; component-update requests are permitted
+        oracle: "captured hosts ∩ usage-endpoint set == ∅ AND component-update hosts allowed by the classifier"
+        doubles: real build + local capture proxy at green; port stubbed at red
+        status: "red"
+        tags: [privacy]
+      - id: SC-031-b
+        red_verified: "2026-12-05"
+        test_ref: "tests/tdd/test_memory_optimized_browser_tdd.py::SC-031-b"
+        level: unit
+        title: Host classification table
+        given: fixture hosts labeled usage/variations vs component-update
+        when: the classifier runs
+        then: usage hosts are blocked and component-update hosts allowed
+        oracle: "classify_host(h) == 'block' for every usage-labeled fixture host and 'allow' for every component-update fixture host"
+        doubles: none — pure function over the committed classification table
+        status: "green"
+  - id: REQ-032
+    text: Upstream beforeunload dialogs are honored before discarding; canceling keeps the tab.
+    priority: P1
+    type: functional
+    prd_ref: "Flow M errors"
+    scenarios:
+      - id: SC-032-a
+        red_verified: "2026-12-05"
+        test_ref: "tests/tdd/test_memory_optimized_browser_tdd.py::SC-032-a"
+        level: acceptance
+        title: beforeunload prompt before discard
+        given: a frozen tab with a beforeunload handler and an unsaved form
+        when: discard is triggered and the user cancels
+        then: the tab is not discarded
+        oracle: "dialog appeared AND after cancel tab_state != 'discarded'"
+        doubles: BrowserDriver port stubbed at red; fixture page with beforeunload at green
+        status: "green"
+      - id: SC-032-b
+        red_verified: "2026-12-05"
+        test_ref: "tests/tdd/test_memory_optimized_browser_tdd.py::SC-032-b"
+        level: unit
+        title: Discard gate policy
+        given: tabs with/without beforeunload handlers and dirty forms
+        when: the gate is evaluated
+        then: handler present → prompt required; no handler → discard allowed
+        oracle: "beforeunload_gate(has_handler=True) == 'prompt'; beforeunload_gate(has_handler=False) == 'allow'"
+        doubles: none — pure function
+        status: "green"
+  - id: REQ-033
+    text: A second launch while the fork is running hands off to the existing instance, opens a new window, and does not re-run guards.
+    priority: P1
+    type: functional
+    prd_ref: "Flow L trigger"
+    scenarios:
+      - id: SC-033-a
+        red_verified: "2026-12-05"
+        test_ref: "tests/tdd/test_memory_optimized_browser_tdd.py::SC-033-a"
+        level: acceptance
+        title: Singleton handoff
+        given: the fork running with N windows
+        when: a second launch is invoked
+        then: window count is N+1, process count unchanged, and no backup_created event fires
+        oracle: "windows == N+1 AND fork process count unchanged AND no backup_created event since the first launch"
+        doubles: BrowserDriver port stubbed at red
+        status: "green"
+      - id: SC-033-b
+        red_verified: "2026-12-05"
+        test_ref: "tests/tdd/test_memory_optimized_browser_tdd.py::SC-033-b"
+        level: unit
+        title: Handoff decision
+        given: fork_running=True
+        when: the launch decision is evaluated
+        then: the decision is HANDOFF, not a guard re-run
+        oracle: "evaluate_launch(fork_running=True) == HANDOFF"
+        doubles: none — pure function
+        status: "green"
+  - id: REQ-034
+    text: A v1.0 tag produces a signed, notarized DMG with SLSA provenance attached, and installing it on a clean Mac launches the browser.
+    priority: P1
+    type: functional
+    prd_ref: "§5 S8; §10; DL-010"
+    scenarios:
+      - id: SC-034-a
+        red_verified: "2026-12-05"
+        test_ref: "tests/tdd/test_memory_optimized_browser_tdd.py::SC-034-a"
+        level: integration
+        title: Release artifact checks
+        given: the release dist directory for a tag
+        when: artifact verification runs
+        then: codesign verification passes, spctl assessment accepts, and a *.intoto.jsonl provenance file exists for the DMG
+        oracle: "codesign --verify exit 0 AND spctl --assess exit 0 AND provenance file present and parses as in-toto statements"
+        doubles: real codesign/spctl on CI macOS at green; dist dir fixture at red (assertion fails on missing artifacts)
+        status: "red"
+        tags: [release]
+      - id: SC-034-b
+        red_verified: "2026-12-05"
+        test_ref: "tests/tdd/test_memory_optimized_browser_tdd.py::SC-034-b"
+        level: acceptance
+        title: Clean install launches
+        given: the notarized DMG on a clean macOS machine/user
+        when: the DMG is installed and the app launched
+        then: the browser starts without Gatekeeper warnings
+        oracle: "install + launch smoke exits 0 AND no Gatekeeper prompt observed"
+        doubles: clean CI macOS runner at green; driver port stubbed at red
+        status: "red"
+        tags: [release]
+  - id: REQ-035
+    text: The open-source-release readiness audit and the sentinel security review pass with zero blockers before the public tag.
+    priority: P1
+    type: constraint
+    prd_ref: "§5 S9; §11"
+    scenarios:
+      - id: SC-035-a
+        red_verified: "2026-12-05"
+        test_ref: "tests/tdd/test_memory_optimized_browser_tdd.py::SC-035-a"
+        level: integration
+        title: Readiness audits pass
+        given: the public repo state
+        when: the readiness audit scripts run
+        then: blocker count is zero
+        oracle: "audit blocker count == 0 (license/NOTICE, governance files, SHA-pinned workflows, secret scanning, security review findings)"
+        doubles: real audit scripts against the repo; at red the repo lacks the files so the assertion fails
+        status: "green"
+        tags: [release, security]
+  - id: REQ-036
+    text: The restore drill on a synthetic fixture profile passes end to end without touching real user data.
+    priority: P1
+    type: functional
+    prd_ref: "§11 compliance gates"
+    scenarios:
+      - id: SC-036-a
+        red_verified: "2026-12-05"
+        test_ref: "tests/tdd/test_memory_optimized_browser_tdd.py::SC-036-a"
+        level: integration
+        title: Restore drill
+        given: a synthetic fixture profile
+        when: the drill runs backup → mutate → restore
+        then: the final profile hash equals the backup hash and the drill exits 0
+        oracle: "drill exit code == 0 AND manifest(final) == manifest(backup) AND drill paths confined to the fixture directory"
+        doubles: real filesystem; synthetic fixture only
+        status: "green"
+        tags: [data-safety]
+  - id: REQ-037
+    text: New UI meets WCAG 2.2 AA and guard failures/memory-pressure events are announced via VoiceOver live regions.
+    priority: P1
+    type: non-functional
+    prd_ref: "§6 accessibility bar; §13"
+    scenarios:
+      - id: SC-037-a
+        red_verified: "2026-12-05"
+        test_ref: "tests/tdd/test_memory_optimized_browser_tdd.py::SC-037-a"
+        level: acceptance
+        title: Accessibility scan of new UI
+        given: the three settings panels and a guard dialog rendered
+        when: an axe scan and live-region inspection run
+        then: zero WCAG 2.2 AA violations and guard dialogs carry aria-live regions
+        oracle: "axe violations == 0 at AA AND guard dialog has aria-live attribute"
+        doubles: real rendered UI at green; driver port stubbed at red
+        status: "red"
+        tags: [a11y]
+  - id: REQ-038
+    text: The per-site memory report exports a CSV listing site, process count, and footprint sorted descending.
+    priority: P2
+    type: functional
+    prd_ref: "§5 S10"
+    scenarios:
+      - id: SC-038-a
+        red_verified: "2026-12-05"
+        test_ref: "tests/tdd/test_memory_optimized_browser_tdd.py::SC-038-a"
+        level: acceptance
+        title: CSV export journey
+        given: tabs open across 3 sites
+        when: the report is exported
+        then: a CSV lists site, process count, footprint sorted by footprint descending
+        oracle: "CSV parses with columns site,process_count,footprint AND rows sorted descending by footprint"
+        doubles: BrowserDriver port stubbed at red
+        status: "green"
+      - id: SC-038-b
+        red_verified: "2026-12-05"
+        test_ref: "tests/tdd/test_memory_optimized_browser_tdd.py::SC-038-b"
+        level: unit
+        title: CSV generation and sorting
+        given: per-site stats for 3 sites with distinct footprints
+        when: the CSV is rendered
+        then: rows are sorted descending and columns are exact
+        oracle: "render_site_csv(stats) rows sorted by footprint desc AND header == 'site,process_count,footprint'"
+        doubles: none — pure function
+        status: "green"
+  - id: REQ-039
+    text: Incognito browsing on the shared profile leaves no persistent trace in Chrome's real data — no history rows, no cookie rows, no saved passwords — and a new incognito window starts logged out.
+    priority: P0
+    type: functional
+    prd_ref: "§5 S11; §7 constraints; A-016; DL-015"
+    scenarios:
+      - id: SC-039-a
+        red_verified: "2026-12-05"
+        test_ref: "tests/tdd/test_memory_optimized_browser_tdd.py::SC-039-a"
+        level: acceptance
+        title: Incognito journey leaves the shared profile untouched
+        given: a fixture profile and an incognito window browsing a fixture page that sets a cookie and a session marker
+        when: the incognito window is closed and a new one opened
+        then: the profile's History and Cookies stores hold no rows for the incognito browsing and the new window shows the logged-out state
+        oracle: "History DB rows for the fixture incognito URL == 0 AND Cookies DB rows for the fixture cookie name == 0 AND the session marker is absent in the new incognito window"
+        doubles: BrowserDriver port stubbed at red; real adapter = built fork on a fixture profile, never the user's real profile
+        data:
+          incognito_url: "https://fixture-session.test/incognito-check"
+          cookie_name: "fixture_incognito_cookie"
+          session_marker: "fixture-logged-in"
+        status: "green"
+        tags: [incognito, privacy, data-safety]
+      - id: SC-039-b
+        red_verified: "2026-12-05"
+        test_ref: "tests/tdd/test_memory_optimized_browser_tdd.py::SC-039-b"
+        level: unit
+        title: Incognito persistence policy table
+        given: the upstream incognito semantics the fork inherits (A-016)
+        when: the persistence policy is queried per data kind
+        then: history, cookies, and password saving never persist; bookmarks, downloads, and autofill of existing saved logins remain available
+        oracle: "incognito_persistence() == {history: False, cookies: False, password_save: False, bookmarks: True, downloads: True, autofill: True}"
+        doubles: none — pure function
+        status: "green"
+        tags: [incognito]
+  - id: REQ-040
+    text: Incognito tabs freeze after 300 s hidden but are never auto-discarded (timer or pressure); manual discard proceeds only after a confirmation naming the session loss.
+    priority: P0
+    type: functional
+    prd_ref: "§5 Flow M incognito; §13; DL-013"
+    scenarios:
+      - id: SC-040-a
+        red_verified: "2026-12-05"
+        test_ref: "tests/tdd/test_memory_optimized_browser_tdd.py::SC-040-a"
+        level: unit
+        title: Incognito freeze and discard-exemption boundaries
+        given: an incognito tab hidden 300 s, frozen 1800 s, and a pressure warning; plus a regular tab at 1800 s
+        when: the freeze and discard policies are evaluated with the incognito flag
+        then: incognito freezes at 300 s, never auto-discards at 1800 s or under pressure; the regular tab still discards at 1800 s
+        oracle: "should_freeze(300, visible=False, incognito=True) is True AND should_discard(1800, pressure=False, incognito=True) is False AND should_discard(10, pressure=True, incognito=True) is False AND should_discard(1800, pressure=False, incognito=False) is True"
+        doubles: none — pure function
+        status: "green"
+        tags: [incognito, memory]
+      - id: SC-040-b
+        red_verified: "2026-12-05"
+        test_ref: "tests/tdd/test_memory_optimized_browser_tdd.py::SC-040-b"
+        level: unit
+        title: Manual discard gate and warning text
+        given: a manual discard request for an incognito tab and for a regular tab
+        when: the gate is evaluated and the warning formatted
+        then: incognito requires confirmation with the spec's exact warning; regular tabs discard without confirmation
+        oracle: "manual_discard_gate(incognito=True) == 'confirm' AND manual_discard_gate(incognito=False) == 'allow' AND format_incognito_discard_warning() == 'Discarding this incognito tab ends its private session. Cookies and sign-in state will be lost.'"
+        doubles: none — pure function
+        status: "green"
+        tags: [incognito]
+      - id: SC-040-c
+        red_verified: "2026-12-05"
+        test_ref: "tests/tdd/test_memory_optimized_browser_tdd.py::SC-040-c"
+        level: acceptance
+        title: Incognito tab survives pressure; manual discard warns first
+        given: an incognito tab hidden 300 s in the running fork, then a memory-pressure warning
+        when: tab state is queried and a manual discard is triggered
+        then: the tab is frozen but not discarded; the manual discard dialog shows the session-loss warning and discard happens only after confirmation
+        oracle: "tab_state == 'frozen' after 300 s hidden AND tab_state != 'discarded' after the pressure warning AND the manual-discard dialog contains the spec warning AND tab_state == 'discarded' only after confirm"
+        doubles: BrowserDriver port stubbed at red
+        status: "green"
+        tags: [incognito, memory]
+  - id: REQ-041
+    text: With the incognito-access toggle off (default), MCP cannot see or drive incognito windows — tabs_list excludes them and targeting returns 403 audited; only the human can enable the toggle in the MCP panel, and it is never exposed as an MCP tool.
+    priority: P0
+    type: constraint
+    prd_ref: "§5 permission matrix; §6; Flow A errors; DL-014"
+    scenarios:
+      - id: SC-041-a
+        red_verified: "2026-12-05"
+        test_ref: "tests/tdd/test_memory_optimized_browser_tdd.py::SC-041-a"
+        level: contract
+        title: Incognito hidden and targeting denied by default
+        given: a regular and an incognito tab open, the toggle off (default), and a valid token
+        when: tabs_list is called and tabs_open(incognito=True), navigate, click, screenshot, evaluate_script target the incognito tab
+        then: tabs_list excludes the incognito id, all 5 incognito-targeting calls return 403, and each denial is audited
+        oracle: "incognito id not in tabs_list result AND status == 403 for each of the 5 calls AND audit.denied_incognito == prior + 5"
+        doubles: McpClient port stubbed at red
+        status: "green"
+        negative: true
+        tags: [incognito, security, mcp]
+      - id: SC-041-b
+        red_verified: "2026-12-05"
+        test_ref: "tests/tdd/test_memory_optimized_browser_tdd.py::SC-041-b"
+        level: acceptance
+        title: Human-only toggle grants access; agents cannot flip it
+        given: the toggle off and an incognito tab open
+        when: the human enables 'Allow agent access to incognito' in the MCP panel and the agent retries; the agent also attempts to change the setting via MCP
+        then: tabs_list includes the incognito tab, screenshot succeeds, and no MCP tool exposes the toggle (the attempt returns 404)
+        oracle: "after human toggle-on: incognito id in tabs_list AND screenshot status == 200 AND an MCP call attempting to change the setting returns 404"
+        doubles: BrowserDriver/McpClient ports stubbed at red
+        status: "green"
+        tags: [incognito, security]
+      - id: SC-041-c
+        red_verified: "2026-12-05"
+        test_ref: "tests/tdd/test_memory_optimized_browser_tdd.py::SC-041-c"
+        level: unit
+        title: Incognito visibility decision table
+        given: toggle off/on crossed with incognito/regular targets
+        when: the visibility policy is evaluated
+        then: deny only for incognito targets while the toggle is off
+        oracle: "mcp_incognito_access(toggle=False, target_incognito=True) == 'deny'; (False, False) == 'allow'; (True, True) == 'allow'; (True, False) == 'allow'"
+        doubles: none — pure function
+        status: "green"
+        tags: [incognito, security]

@@ -1,0 +1,27 @@
+{
+  "description": "Fixed 20-tab fixture workload for the memory KPI (PRD §3, DL-008): mixed news, SPA, docs, and video sites. Identical tabs in both browsers, 10 minutes idle, measured with footprint(1) phys_footprint summed across all browser processes on the same Mac.",
+  "idle_minutes": 10,
+  "measurement": "footprint(1) phys_footprint, summed across all browser processes",
+  "tabs": [
+    {"url": "https://www.bbc.com/news", "category": "news"},
+    {"url": "https://www.reuters.com/", "category": "news"},
+    {"url": "https://www.theguardian.com/world", "category": "news"},
+    {"url": "https://arstechnica.com/", "category": "news"},
+    {"url": "https://www.cnn.com/", "category": "news"},
+    {"url": "https://x.com/", "category": "spa"},
+    {"url": "https://web.whatsapp.com/", "category": "spa"},
+    {"url": "https://discord.com/app", "category": "spa"},
+    {"url": "https://www.figma.com/", "category": "spa"},
+    {"url": "https://mail.google.com/", "category": "spa"},
+    {"url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript", "category": "docs"},
+    {"url": "https://docs.python.org/3/", "category": "docs"},
+    {"url": "https://en.wikipedia.org/wiki/Chromium_(web_browser)", "category": "docs"},
+    {"url": "https://stackoverflow.com/questions/11227809/why-is-processing-a-sorted-array-faster-than-processing-an-unsorted-array", "category": "docs"},
+    {"url": "https://github.com/chromium/chromium", "category": "docs"},
+    {"url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ", "category": "video"},
+    {"url": "https://www.youtube.com/watch?v=jNQXAC9IVRw", "category": "video"},
+    {"url": "https://vimeo.com/76979871", "category": "video"},
+    {"url": "https://www.twitch.tv/", "category": "video"},
+    {"url": "https://www.dailymotion.com/", "category": "video"}
+  ]
+}

@@ -1,0 +1,88 @@
+# Copyright 2026 The Chromium Authors
+# Use of this source code is governed by a BSD-style license that can be
+# found in the LICENSE file.
+
+import("//net/features.gni")
+
+# The human-only MCP preference is shared by the MCP server, the browser pref
+# registry, and the settings-private allowlist. Keep it in its own small target
+# so Settings can depend on the pref name without depending on the full MCP
+# server (which would create an extensions -> MCP -> history -> extensions GN
+# cycle).
+source_set("mcp_prefs") {
+  sources = [
+    "mcp_prefs.cc",
+    "mcp_prefs.h",
+  ]
+
+  deps = [ "//components/prefs" ]
+}
+
+# The native MCP scaffold is desktop-only. net::HttpServer is compiled into
+# //net only when WebSockets are enabled; Chrome desktop builds satisfy both.
+source_set("mcp") {
+  if (!is_android) {
+    assert(enable_websockets,
+           "native MCP needs net::HttpServer (enable_websockets=true)")
+    sources = [
+      "chrome_browser_main_extra_parts_mcp.cc",
+      "chrome_browser_main_extra_parts_mcp.h",
+      "mcp_http_server.cc",
+      "mcp_http_server.h",
+      "mcp_server.cc",
+      "mcp_server.h",
+      "mcp_tools.cc",
+      "mcp_tools.h",
+    ]
+
+    deps = [
+      ":mcp_prefs",
+      "//base",
+      "//chrome/browser:browser_process",
+      "//chrome/browser:main_extra_parts",
+      "//chrome/browser/bookmarks",
+      "//chrome/browser/bookmarks:impl",
+      "//chrome/browser/download",
+      "//chrome/browser/history",
+      "//chrome/browser/history:impl",
+      "//chrome/browser/password_manager/factories",
+      "//chrome/browser/profiles:profile",
+      "//chrome/browser/resource_coordinator",
+      "//chrome/browser/resource_coordinator:impl",
+      "//chrome/browser/ui:browser_commands",
+      "//chrome/browser/ui:browser_tabstrip",
+      "//chrome/browser/ui:browser_tabstrip_impl",
+      "//chrome/browser/ui/browser_window",
+      "//chrome/browser/ui/browser_window/internal",
+      "//chrome/browser/ui/navigator",
+      "//chrome/browser/ui/navigator:impl",
+      "//chrome/browser/ui/tabs:tab_enums",
+      "//chrome/browser/ui/tabs:tab_strip",
+      "//chrome/browser/ui/tabs:tab_strip_impl",
+      "//chrome/common:constants",
+      "//components/bookmarks/browser",
+      "//components/download/public/common:public",
+      "//components/history/core/browser",
+      "//components/keyed_service/core",
+      "//components/password_manager/core/browser",
+      "//components/password_manager/core/browser/password_store:password_store_interface",
+      "//components/prefs",
+      "//components/sessions:session_id",
+      "//components/tab_groups",
+      "//components/tabs:impl",
+      "//components/tabs:public",
+      "//components/viz/common",
+      "//content/public/browser",
+      "//crypto",
+      "//net",
+      "//services/network/public/mojom",
+      "//skia",
+      "//ui/base",
+      "//ui/base/mojom:ui_base_types",
+      "//ui/gfx",
+      "//ui/gfx/codec",
+      "//ui/gfx/geometry",
+      "//url",
+    ]
+  }
+}

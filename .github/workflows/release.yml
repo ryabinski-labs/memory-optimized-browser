@@ -1,0 +1,159 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+# Read-only by default; only the build job gets release write access.
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build, sign, notarize
+    if: github.repository_owner == 'ryabinski-labs'
+    # The Chromium checkout and Apple signing identity live on the self-hosted
+    # macOS release machine. The `release` environment requires a maintainer
+    # approval before this job can read the notary secrets.
+    runs-on: [self-hosted, macOS, arm64]
+    environment: release
+    timeout-minutes: 360
+    permissions:
+      contents: write
+      id-token: write
+    outputs:
+      hashes: ${{ steps.hash.outputs.hashes }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check release machine prerequisites
+        env:
+          MB_SIGN_IDENTITY: ${{ vars.APPLE_SIGN_IDENTITY }}
+        run: |
+          set -euo pipefail
+          test -n "$MB_SIGN_IDENTITY"
+          CHROMIUM_DIR="${MEMORY_BROWSER_CHROMIUM_DIR:-$HOME/chromium-memorybrowser}"
+          test -d "$CHROMIUM_DIR/src"
+          security find-identity -v -p codesigning | grep -Fq "$MB_SIGN_IDENTITY"
+
+      - name: Install notary key
+        env:
+          APPLE_KEY_ID: ${{ secrets.APPLE_KEY_ID }}
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+        run: |
+          set -euo pipefail
+          test -n "$APPLE_KEY_ID"
+          test -n "$APPLE_API_KEY_P8"
+          install -m 700 -d "$HOME/.ssh"
+          printf '%s' "$APPLE_API_KEY_P8" | base64 --decode \
+            > "$HOME/.ssh/AuthKey_${APPLE_KEY_ID}.p8"
+          chmod 600 "$HOME/.ssh/AuthKey_${APPLE_KEY_ID}.p8"
+
+      - name: Build patched Chromium
+        env:
+          MEMORY_BROWSER_CHROMIUM_DIR: ${{ vars.MEMORY_BROWSER_CHROMIUM_DIR }}
+        run: scripts/build_chromium.sh
+
+      - name: Sign, notarize, staple, package
+        env:
+          APPLE_KEY_ID: ${{ secrets.APPLE_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          MB_SIGN_IDENTITY: ${{ vars.APPLE_SIGN_IDENTITY }}
+          MEMORY_BROWSER_CHROMIUM_DIR: ${{ vars.MEMORY_BROWSER_CHROMIUM_DIR }}
+        run: |
+          set -euo pipefail
+          CHROMIUM_DIR="${MEMORY_BROWSER_CHROMIUM_DIR:-$HOME/chromium-memorybrowser}"
+          scripts/sign_and_notarize.sh \
+            "$CHROMIUM_DIR/src/out/Release/Chromium.app"
+
+      - name: Hash the DMG
+        id: hash
+        run: |
+          echo "hashes=$(shasum -a 256 dist/MemoryBrowser-*.dmg | base64 | tr -d '\n')" \
+            >> "$GITHUB_OUTPUT"
+
+      - name: Upload the signed DMG
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: signed-dmg
+          path: dist/MemoryBrowser-*.dmg
+          if-no-files-found: error
+
+      - name: Attach the DMG to the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 \
+            || gh release create "$GITHUB_REF_NAME" --draft \
+                 --title "MemoryBrowser $GITHUB_REF_NAME" \
+                 --notes "Signed and notarized build"
+          gh release upload "$GITHUB_REF_NAME" dist/MemoryBrowser-*.dmg --clobber
+
+  provenance:
+    name: SLSA provenance
+    needs: build
+    permissions:
+      actions: read
+      id-token: write
+      contents: write
+    uses: slsa-framework/slsa-github-generator/.github/workflows/generator_generic_slsa3.yml@5a775b367a56d5bd118a224a811bba288150a563 # v2.0.0
+    with:
+      base64-subjects: ${{ needs.build.outputs.hashes }}
+      upload-assets: true
+
+  clean-install:
+    name: Provenance and clean-install smoke
+    needs: [build, provenance]
+    runs-on: macos-14
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download the signed DMG
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: signed-dmg
+          path: dist
+
+      - name: Download the SLSA provenance next to the artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release download "$GITHUB_REF_NAME" \
+            --pattern '*.intoto.jsonl' --dir dist --clobber
+
+      - name: Verify provenance statements
+        run: |
+          set -euo pipefail
+          test -s dist/*.intoto.jsonl
+          python3 - <<'PY'
+          import glob
+          import json
+
+          for path in glob.glob("dist/*.intoto.jsonl"):
+              with open(path, encoding="utf-8") as fh:
+                  for line in fh:
+                      if line.strip():
+                          doc = json.loads(line)
+                          assert doc["_type"] == "https://in-toto.io/Statement/v1"
+          print("provenance: OK")
+          PY
+
+      - name: Clean-install smoke
+        run: scripts/clean_install_smoke.sh dist/MemoryBrowser-*.dmg

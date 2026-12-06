@@ -1,0 +1,45 @@
+======================================================================
+TestBrowser [100]: 64-bit    Footprint: 500 MB (16384 bytes per page)
+======================================================================
+
+  Dirty      Clean  Reclaimable    Regions    Category
+    ---        ---          ---        ---    ---
+2624 KB        0 B          0 B          8    Untagged
+2272 KB        0 B          0 B          5    Malloc Small
+    0 B    3584 KB          0 B        396    __TEXT
+    ---        ---          ---        ---    ---
+500 MB    3968 KB          0 B       3007    TOTAL
+
+Auxiliary data:
+    phys_footprint: 500 MB
+    phys_footprint_peak: 512 MB
+
+======================================================================
+TestBrowser Helper [101]: 64-bit    Footprint: 250 MB (16384 bytes per page)
+======================================================================
+
+  Dirty      Clean  Reclaimable    Regions    Category
+    ---        ---          ---        ---    ---
+1024 KB        0 B          0 B          4    Untagged
+    0 B    2048 KB          0 B        200    __TEXT
+    ---        ---          ---        ---    ---
+250 MB    2048 KB          0 B       1500    TOTAL
+
+Auxiliary data:
+    phys_footprint: 250 MB
+    phys_footprint_peak: 260 MB
+
+======================================================================
+TestBrowser Helper (Renderer) [102]: 64-bit    Footprint: 123456 KB (16384 bytes per page)
+======================================================================
+
+  Dirty      Clean  Reclaimable    Regions    Category
+    ---        ---          ---        ---    ---
+ 512 KB        0 B          0 B          3    Untagged
+    0 B    1024 KB          0 B        100    __TEXT
+    ---        ---          ---        ---    ---
+123456 KB    1024 KB          0 B        900    TOTAL
+
+Auxiliary data:
+    phys_footprint: 123456 KB
+    phys_footprint_peak: 130000 KB

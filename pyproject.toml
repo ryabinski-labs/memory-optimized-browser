@@ -1,0 +1,31 @@
+[project]
+name = "memory-browser-tooling"
+version = "0.1.0"
+description = "Repo-level tooling and contract tests for the memory-optimized Chromium fork: launch guards, backup/restore, benchmark harness, MCP contract. The Chromium C++ patch set lives in patches/ (added with the source checkout)."
+readme = "README.md"
+license = "BSD-3-Clause"
+license-files = ["LICENSE"]
+requires-python = ">=3.12"
+authors = [{ name = "The MemoryBrowser Authors" }]
+dependencies = [
+    "cryptography>=42",
+    "jsonschema>=4",
+    "PyYAML>=6",
+    "websocket-client>=1.7",
+]
+
+[project.urls]
+Homepage = "https://github.com/ryabinski-labs/memory-optimized-browser"
+Issues = "https://github.com/ryabinski-labs/memory-optimized-browser/issues"
+Security = "https://github.com/ryabinski-labs/memory-optimized-browser/security/policy"
+
+[dependency-groups]
+dev = ["pytest>=8"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+addopts = "-ra"
+
+[tool.uv]
+package = false
