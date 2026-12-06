@@ -18,6 +18,14 @@ and:
 
 No self-hosted runner or Apple secret is needed for this path.
 
+## Shared-profile DMG (large-disk maintainer build)
+
+`scripts/package_shared_dmg.sh` builds, signs, notarizes, and staples a DMG
+containing both `MemoryBrowser.app` and `MemoryBrowser Shared.app`. The Shared
+launcher copies Chrome's profile, backs it up, restores the last session, and
+offers a refresh on later launches. It uses the same Developer ID and notary
+key as the browser build.
+
 ## Signed binary (large-disk maintainer build)
 
 The compiled browser is a Chromium checkout and build. Chromium needs roughly
